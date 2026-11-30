@@ -192,7 +192,7 @@ async function cdp(wsUrl) {
     let ready2 = false;
     for (let i = 0; i < 200 && !ready2; i++) {
       await sleep(100);
-      ready2 = await tab2.evaluate("typeof handleUser === 'function' && typeof claimAlert === 'function'").catch(() => false);
+      ready2 = await tab2.evaluate("typeof handleUser === 'function' && typeof claimAlert === 'function' && typeof AgentRuntimePage !== 'undefined'").catch(() => false);
     }
     check('Tab 2', 'second tab loaded successfully', ready2);
 

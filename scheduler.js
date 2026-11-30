@@ -357,7 +357,7 @@ module.exports = function setupScheduler(app, { getState, saveState, PORT, IS_WI
     }
     const settings = state['jarvis.settings'] || {};
     // Panic mode: deadlines/weekly digests/triggers hold; reminders still record as fired (never lost) but say so.
-    const due = settings.alerts === false || panic ? [] : dueDeadlines(state['jarvis.deadlines'], state['jarvis.serverAlerted'], now);
+    const due = settings.initiative !== 'suggest' || settings.alerts === false || panic ? [] : dueDeadlines(state['jarvis.deadlines'], state['jarvis.serverAlerted'], now);
     if (due.length) {
       const live = new Set((state['jarvis.deadlines'] || []).map(d => d && d.id));
       state['jarvis.serverAlerted'] = (state['jarvis.serverAlerted'] || []).filter(id => live.has(id)).concat(due.map(d => d.id));
@@ -366,7 +366,7 @@ module.exports = function setupScheduler(app, { getState, saveState, PORT, IS_WI
     // Sunday evening: a short summary of the week (once per week; only if something was logged; part of Smart alerts).
     const nowD = new Date(now);
     let weekly = null;
-    if (!panic && settings.alerts !== false && nowD.getDay() === 0 && nowD.getHours() >= 19 && state['jarvis.weeklySent'] !== Study.weekId(nowD)) {
+    if (!panic && settings.initiative === 'suggest' && settings.alerts !== false && nowD.getDay() === 0 && nowD.getHours() >= 19 && state['jarvis.weeklySent'] !== Study.weekId(nowD)) {
       const w = Study.weekSummary(state['jarvis.stats'], state['jarvis.sessions'], nowD.toISOString().slice(0, 10), now);
       state['jarvis.weeklySent'] = Study.weekId(nowD); changed = true;
       if (w.any) weekly = w.lines.join(' · ');

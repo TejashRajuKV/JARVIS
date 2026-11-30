@@ -238,7 +238,8 @@ function writeStateNow() {
   clearTimeout(stateTimer); stateTimer = null;
   const tmp = STATE_FILE + '.tmp';
   try { fs.writeFileSync(tmp, JSON.stringify(appState)); fs.renameSync(tmp, STATE_FILE); }
-  catch { try { fs.writeFileSync(STATE_FILE, JSON.stringify(appState)); } catch (e) { console.error('could not save app state:', e.message); } }
+  catch { try { fs.writeFileSync(STATE_FILE, JSON.stringify(appState)); } catch (e) { console.error('could not save app state:', e.message); return false; } }
+  return true;
 }
 const saveState = () => { clearTimeout(stateTimer); stateTimer = setTimeout(writeStateNow, 300); };
 const taskControl = require('./task-control').createControl({ stopped: appState['jarvis.emergencyStopped'] === true,
@@ -282,12 +283,21 @@ app.post('/api/claim', (req, res) => {
   if (!key) return res.status(400).json({ error: 'key required' });
   // Keep the morning claim across a restart inside the ten-minute window.
   if (/^daily-briefing:\d{4}-\d{2}-\d{2}$/.test(key)) {
-    if (appState['jarvis.lastDailyBriefing'] === key) return res.json({ success: true, won: false });
+    const previous = appState['jarvis.lastDailyBriefing'];
+    if (previous === key) return res.json({ success: true, won: false });
     appState['jarvis.lastDailyBriefing'] = key;
-    writeStateNow();
+    if (!writeStateNow()) { appState['jarvis.lastDailyBriefing'] = previous; return res.status(503).json({ error: 'Could not persist briefing claim.' }); }
     return res.json({ success: true, won: true });
   }
   const now = Date.now(), ttl = Math.max(1, Math.min(86400, Math.round(Number(req.body.ttlSec) || 3600))) * 1000;
+  if (/^routine:[\w-]+:\d+$/.test(key)) {
+    const saved = Object.fromEntries(Object.entries(appState['jarvis.routineClaims'] || {}).filter(([, until]) => until > now));
+    if (saved[key]) return res.json({ success: true, won: false });
+    saved[key] = now + ttl;
+    appState['jarvis.routineClaims'] = saved;
+    if (!writeStateNow()) { delete saved[key]; return res.status(503).json({ error: 'Could not persist routine claim.' }); }
+    return res.json({ success: true, won: true });
+  }
   for (const [k, until] of claims) if (until <= now) claims.delete(k);
   if (claims.has(key)) return res.json({ success: true, won: false });
   claims.set(key, now + ttl); if (claims.size > 2000) claims.delete(claims.keys().next().value);

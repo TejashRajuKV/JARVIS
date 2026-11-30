@@ -64,6 +64,13 @@ const tick = () => new Promise(r => setTimeout(r, 10));
   release(); await tick(); await tick();
   check('run: all three were said, nothing was dropped, and JARVIS is free again', said.filter(m => /^ran (alpha|beta|gamma)/.test(m.text)).length === 3 && ctx.busy === false);
   check('run: a routine id that no longer exists does nothing', (R.runById('nope'), runs.length === 3));
+  ctx.busy = true;
+  await R.runById(b.id, true);
+  ctx.busy = false;
+  R.drain();
+  await tick();
+  check('run: an occurrence queued during chat starts when chat releases the executor', runs.at(-1) === 'beta' && runs.length === 4);
+  release(); await tick(); await tick();
 
   {
   // ---- the builder (NEW / EDIT in the Tasks tab): what SAVE does

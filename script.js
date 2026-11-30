@@ -1619,9 +1619,9 @@ const announced = new Set();
 async function claimAlert(key, ttlSec) {
   try {
     const r = await fetch('api/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, ttlSec: Math.round(ttlSec) || 3600 }) });
-    if (!r.ok) return true;
+    if (!r.ok) return !key.startsWith('routine:') && !key.startsWith('daily-briefing:');
     const j = await r.json(); return j.won !== false;
-  } catch (e) { return true; }
+  } catch (e) { return !key.startsWith('routine:') && !key.startsWith('daily-briefing:'); }
 }
 /* ---- phone commands (ntfy), only after the server checked an authenticator unlock (scheduler.js) ---- */
 // Everyday commands work as on the laptop. Replies travel through ntfy's public server, so nothing that would send
@@ -4066,6 +4066,7 @@ async function handleUser(text, source, correctedTurn = false) {
     busy = false;
     if (!pumping && state !== 'LISTENING') idleState();
     if (inputQueue.length) { const pending = inputQueue.shift(); setTimeout(() => handleUser(...pending), 50); }
+    else if (typeof Routines !== 'undefined') Routines.drain();
   }
 }
 

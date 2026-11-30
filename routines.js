@@ -65,13 +65,25 @@ const Routines = (() => {
   }
   // Two routines due at the same moment (or one due while another is still running) used to lose the second. Now it waits in line, once per routine, and runs when the first is done.
   const waitingIds = [];
+  function drain() {
+    if (busy || !waitingIds.length) return;
+    const next = waitingIds.shift();
+    void runById(next.id, next.scheduled).catch(error => log('err', 'routine: ' + error.message));
+  }
   async function runById(id, scheduled = false) {
     const r = list.find(x => x.id === id);
     if (!r) return;
     if (scheduled && r.paused) { try { log('info', 'paused routine skipped: ' + r.name); } catch {} return; }
     if (busy) { if (!waitingIds.some(x => x.id === id)) { waitingIds.push({ id, scheduled }); try { log('info', 'routine "' + r.name + '" waits for the one that is running'); } catch (e) { /* log is optional */ } } return; }
     busy = true;
-    try { jarvisSay(await run(r)); } finally { busy = false; const next = waitingIds.shift(); if (next) setTimeout(() => runById(next.id, next.scheduled), 0); }
+    try { jarvisSay(await run(r)); }
+    finally {
+      busy = false;
+      if (typeof inputQueue !== 'undefined' && inputQueue.length) {
+        const next = inputQueue.shift();
+        setTimeout(() => handleUser(...next), 0);
+      } else setTimeout(drain, 0);
+    }
   }
 
   /* ---- the routine builder: NEW / EDIT in the Tasks tab ----
@@ -168,6 +180,6 @@ const Routines = (() => {
     }
   }
 
-  return { list: () => list, find, match, parseSteps, create, remove, run, runById, render, openBuilder, saveFromBuilder, preview, get waiting() { return waitingIds.slice(); } };
+  return { list: () => list, find, match, parseSteps, create, remove, run, runById, drain, render, openBuilder, saveFromBuilder, preview, get waiting() { return waitingIds.slice(); } };
 })();
 Routines.render();
