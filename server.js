@@ -333,6 +333,21 @@ app.post('/api/state', (req, res) => {
   }
   res.json({ success: true, merged: mergedBack });      // lists the server combined with another tab's changes: the writing tab takes these
 });
+app.post('/api/study/reminder', (req, res) => {
+  const { id, at, topic, move } = req.body;
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) || !Number.isSafeInteger(at) || at <= Date.now() ||
+      typeof topic !== 'string' || !topic.trim() || topic.length > 80) return res.status(400).json({ error: 'Choose a future reminder time.' });
+  const key = 'jarvis.reminders', rows = appState[key] || [];
+  const previous = rows.find(r => r.id === id);
+  if (previous && (!previous.revisionTask || previous.fired) || move && !previous)
+    return res.status(409).json({ error: 'That reminder is no longer available to change.' });
+  if (previous && !move && previous.at !== at) return res.status(409).json({ error: 'The reminder time has changed.' });
+  const row = { id, revisionTask: true, text: 'Review the ' + topic + ' revision sheet', at, fired: false };
+  appState[key] = previous ? rows.map(r => r === previous ? row : r) : [...rows, row];
+  if (!writeStateNow()) { appState[key] = rows; return res.status(503).json({ error: 'Could not save the reminder.' }); }
+  app.locals.broadcast?.({ type: 'state', key, value: appState[key] });
+  res.json({ success: true, id, at });
+});
 app.get('/api/inbox/captures', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const folder = path.join(SANDBOX, 'Notes');
@@ -1728,6 +1743,11 @@ app.post('/api/tool/searchFiles', (req, res) => {
     if (documentsOnly) {
       const files = [...new Set(paths)].filter(p => findExactLocation(p, 'file'));
       return res.json({ success: true, results: files.map(rel), paths: files });
+    }
+    if (req.body.studySources === true) {
+      const sources = [...new Set(paths)].filter(p => /\.(?:md|txt|pdf)$/i.test(p) && !/^revision-/i.test(path.basename(p)) && findExactLocation(p, 'file'))
+        .map(p => ({ path: p, mtime: fs.statSync(p).mtimeMs })).sort((a,b) => b.mtime - a.mtime || a.path.localeCompare(b.path));
+      return res.json({ success: true, sources, limited: results.length >= 30 });
     }
     res.json({ success: true, results, paths });
   } catch (e) { res.status(500).json({ error: e.message }); }

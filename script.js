@@ -138,6 +138,15 @@ Object.assign(settings, {
   emotionPace: settings.emotionPace || 'steady',
   emotionLanguage: settings.emotionLanguage || 'auto',
 });
+const revisionTask = typeof createRevisionTask === 'function' ? createRevisionTask({
+  load: () => { try { return JSON.parse(sessionStorage.getItem('jarvis.revisionTask')); } catch { return null; } },
+  save: value => { if (value) sessionStorage.setItem('jarvis.revisionTask', JSON.stringify(value)); else sessionStorage.removeItem('jarvis.revisionTask'); },
+  call: callTool, uuid: () => crypto.randomUUID(), when: value => NLU.parseWhen(value),
+  progress: step => {
+    setState('EXECUTING', step);
+    $('#revisionTakeover').hidden = false;
+  }
+}) : null;
 const fmRadio = FMRadio.create({
   settings,
   save: saveSettings,
@@ -1749,6 +1758,8 @@ function applySafetyState(result) {
   store.set('jarvis.emergencyEpoch', result.epoch);
   store.set('jarvis.emergencyStopped', result.stopped); store.set('jarvis.panic', result.stopped);
   if (result.stopped) {
+    revisionTask?.stop();
+    if (typeof Watch !== 'undefined') Watch.stopRoom();
     stopEverything(); inputQueue.length = 0;
     if (typeof Agent !== 'undefined') Agent.cancel();
     if (pendingApproval) { const reject = pendingApproval; pendingApproval = null; reject(false); }
@@ -3329,6 +3340,8 @@ async function handleUser(text, source, correctedTurn = false) {
   const safetyText = NLU.normalize(String(text || ''), settings.wakeWord).text;
   // Emergency controls must bypass busy turns, speech output and pending approvals.
   if (/^(?:panic(?: mode)?|stop everything|all stop|hold everything|pause everything|freeze all (?:automation|triggers)|emergency stop)[.!?]*$/i.test(safetyText)) {
+    revisionTask?.stop();
+    if (typeof Watch !== 'undefined') Watch.stopRoom();
     stopEverything(); inputQueue.length = 0;
     if (typeof Agent !== 'undefined') Agent.cancel();
     if (pendingApproval) { const reject = pendingApproval; pendingApproval = null; reject(false); }
@@ -3372,13 +3385,25 @@ async function handleUser(text, source, correctedTurn = false) {
   }
   // "stop" / "be quiet": cuts the voice and the answer being written, at any moment. Handled BEFORE the busy check, because in the middle of a reply the turn is busy.
   // It only acts while JARVIS is actually speaking or writing; otherwise it is an ordinary word again ("stop" ends a quiz, "stop coaching" ends coaching…).
-  if (typeof SpeechStream !== 'undefined' && SpeechStream.STOP_TALKING.test(text) && (isSpeakingNow() || speechQueue.active || llmAbort)) {
+  const stopTask = /^(?:stop|cancel)(?: the task)?[.!?]*$/i.test(text) &&
+    (revisionTask?.active() || (typeof Agent !== 'undefined' && Agent.active?.().length));
+  if (stopTask || (typeof SpeechStream !== 'undefined' && SpeechStream.STOP_TALKING.test(text) && (isSpeakingNow() || speechQueue.active || llmAbort))) {
+    if (stopTask) {
+      revisionTask?.stop();
+      if (typeof Agent !== 'undefined') Agent.cancel();
+      if (pendingApproval) { const answer = pendingApproval; pendingApproval = null; answer(false); }
+    }
     stopEverything();
     addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text');
     jarvisSay({ text: 'Stopped.', intent: 'STOP', noTTS: true, noPersona: true, noLog: true });
     return;
   }
-  if (busy) { inputQueue.push([text, source, correctedTurn]); toast('Queued: "' + text.slice(0, 40) + '"'); return; }
+  if (revisionTask?.requestTakeover(text)) {
+    $('#revisionTakeover').hidden = true;
+    toast('Takeover requested. JARVIS will pause at a safe step.');
+    return;
+  }
+  if (busy && !pendingApproval) { inputQueue.push([text, source, correctedTurn]); toast('Queued: "' + text.slice(0, 40) + '"'); return; }
   // A permission card (ALLOW/CANCEL) is still on screen: typed "yes"/"no" presses it. Anything else is a
   // new request — the card stays up until it is answered or cancelled.
   if (typeof pendingApproval === 'function' && pendingApproval) {
@@ -3408,6 +3433,43 @@ async function handleUser(text, source, correctedTurn = false) {
         await deliver(await executeTool(negation, text), negation);
         return;
       }
+    }
+    let revision;
+    if (!ctx.answerOnly && !ctx.pending) {
+      try { revision = await revisionTask?.command(text); }
+      finally { $('#revisionTakeover').hidden = true; }
+    }
+    if (revision) {
+      const actions = [];
+      function addOpen(label, path) {
+        if (!path) return;
+        actions.push({ label, fn: async () => {
+          if (store.get('jarvis.emergencyStopped', false)) { toast('Emergency stop is active.', true); return; }
+          const result = await callTool('/tool/openFile', { name: path, exactKind: 'file' });
+          if (!result.success) toast(result.error || 'Could not open the file.', true);
+        } });
+      }
+      function addCommand(label, command) {
+        actions.push({ label, fn: () => {
+          if (!revisionTask.matches(revision)) { toast('Use the controls on the latest revision task reply.', true); return; }
+          if (busy) { toast('Wait for the current step, or use Take over study task.', true); return; }
+          void handleUser(command, 'text');
+        } });
+      }
+      addOpen('Open source notes', revision.source);
+      if (revision.file) {
+        if (revision.paused) {
+          addOpen('Edit revision sheet', revision.file);
+          addCommand('Continue from here', 'continue from here');
+        } else {
+          addOpen('Open revision sheet', revision.file);
+          addCommand('Take over', 'take over the revision sheet');
+        }
+      }
+      for (const choice of revision.choices || []) addCommand(choice, choice);
+      if (actions.length) revision.actions = actions;
+      await deliver({ ...revision, noPersona: true, noLocalize: true }, { intent: 'REVISION_SHEET', confidence: 1, original: text });
+      return;
     }
     const marks = await marksChatCommand(safetyText);
     if (marks) {
@@ -5126,6 +5188,7 @@ if (settings.chatArchive === undefined) settings.chatArchive = true;
 bindSwitch('#chatArchiveToggle', 'chatArchive');
 setTimeout(() => { if (typeof Extras !== 'undefined') Extras.archiveBackfill(chatLog); }, 6000);
 // the STOP button shows while JARVIS is speaking or writing
+$('#revisionTakeover').addEventListener('click', () => handleUser('take over the revision sheet', 'text'));
 { const stopBtn = $('#stopBtn'); stopBtn.addEventListener('click', () => { stopEverything(); stopBtn.hidden = true; });
   setInterval(() => { stopBtn.hidden = !(isSpeakingNow() || speechQueue.active || llmAbort); }, 250); }
 // camera watchers (watch-page.js): off until you switch them on; the switch stays as you left it

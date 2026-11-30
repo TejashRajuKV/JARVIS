@@ -174,6 +174,7 @@ const hit = new Set();
     check('Tenders', 'the KPPP total is not fetched while Online tools are off (tests/tendercount.test.js covers the rest)', (await post('/api/tenders/count', {})).json.why === 'offline');
     check('State', 'the first tab to claim an alert wins it and the second is told no (only one tab says it)', r.json.won === true && r2.json.won === false && (await post('/api/claim', {})).status === 400);
     check('State', 'a malformed body is refused', (await post('/api/state', { set: [1] })).status === 400);
+    check('Study', 'a revision reminder requires a future time', (await post('/api/study/reminder', { at: 0 })).status === 400);
 
     /* ---------- files ---------- */
     r = await post('/api/tool/writeFile', { name: 'DBMS Notes.md', content: '# DBMS\nNormalization: 1NF, 2NF, 3NF.' });

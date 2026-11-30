@@ -154,6 +154,7 @@
         <div class="input-row">
           <button class="btn" id="attachBtn" type="button" title="Add a PDF or notes file (or drag it here)" aria-label="Attach a file">📎</button><input type="file" id="attachFile" accept=".pdf,.txt,.md,.csv,.json,.py,.js,.ts,.c,.cpp,.h,.java,.cs,.go,.rs,.html,.css,.sql,.ipynb" hidden>
           <input id="chatInput" type="text" aria-label="Message JARVIS" placeholder='Ask anything or give a command…  e.g. "remind me to submit the lab at 5pm"' autocomplete="off">
+          <button class="btn" id="revisionTakeover" type="button" hidden>Take over study task</button>
           <button class="btn danger" id="stopBtn" type="button" hidden title="Stop speaking and stop the answer (Esc)" aria-label="Stop speaking and stop the answer">■ STOP</button>
           <button class="btn primary" id="sendBtn">SEND ▸</button>
           <button class="btn" id="codeModeBtn" type="button" title="JARVIS Code — build or change a project; JARVIS writes the files">JARVIS CODE</button>
@@ -665,6 +666,7 @@
   <script src="daily-features.js"></script>
   <script src="assistant-tools.js"></script>
   <script src="focus-audio.js"></script>
+  <script src="revision-task.js"></script>
   <script src="script.js"></script>
   <script src="assistant-features-page.js"></script>
   <script src="media-center.js"></script>
