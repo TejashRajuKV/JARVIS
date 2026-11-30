@@ -1,5 +1,79 @@
 # JARVIS capability implementation
 
+The [115-capability audit](CAPABILITY-AUDIT.md) lists user entry points, prerequisites, observable outcomes, and checks still required.
+
+## Interactive laptop and study workflow
+
+- Chat can find local text, Markdown, or text-based PDF notes, present numbered
+  choices, save and verify an offline Markdown revision sheet, and schedule a
+  reminder. Voice transcripts and typed replies share the same task context.
+- A verified sheet stays available when reminder delivery to the server fails.
+  Retrying the request reuses its reminder ID. A checkpoint survives a reload
+  in the same tab. The saved sheet includes recall prompts and source excerpts.
+- Agent execution now waits for choices raised by tools, respects spoken or
+  typed cancellation, and reports unchecked steps as incomplete. A skipped
+  prerequisite blocks its dependents, with an optional backend for frontend-only projects.
+- Assistant initiative defaults to requests and explicit schedules. Suggestions
+  for deadlines and pending work are opt-in. Scheduled routines and the daily
+  briefing use persistent claims. Routines and briefings still require an open
+  JARVIS tab.
+- Browser tests use simulated wake and voice input. Physical microphone
+  recognition, desktop application visibility, and account integrations need
+  live evidence. The capability checklist remains the backlog for those gaps
+  and broader agent workflows.
+
+The isolated `npm test` run passed all 144 suites, including 452 browser
+end-to-end checks and 12 checks for the revision workflow and restart recovery.
+Individual fixture checks for symlinks and POSIX file permissions were skipped
+on Windows. The live instance on port 3002 served the updated app and workflow.
+
+## Semantic routing and feedback — 2026-11-20
+
+This update adds ranked rule candidates, local embedding hints over 393 public
+examples, a schema-validated single-command model router, and optional persistent
+feedback. Every inferred action requires an exact readback and fresh registry
+validation; existing action permissions remain in force. Learning history is off
+by default. Recognized secrets are redacted, not every possible secret or PII.
+Events are bounded to 30 days / 2 MiB / 2,500 rows; up to 500 confirmed safe
+examples persist until Clear. Clear affects this learning store only.
+
+Reviewed safe interpretations and confirmed safe TEACH mappings can add semantic
+examples. Corrections remove matching personal examples. Undo identifies its
+originating turn, including whole-task rollback. Undo/rephrase/decline are weak
+signals; only explicit corrections count as confirmed errors. Review thresholds
+respond to feedback; smoothed reliability estimates require eight reviewed labels
+and never raise confidence. Weekly regex/test proposals require developer review;
+neither rules nor decision weights change automatically.
+
+With user approval, `nomic-embed-text` was installed in the existing Ollama.
+Real local embeddings built the 393-phrase index with history disabled. Public
+directory paraphrases ranked CREATE_FOLDER first; one reminder probe ranked a
+timer first with low similarity/margin. This is evidence for retaining readback
+and validation, not evidence of semantic accuracy across all intents. Real local
+Qwen routing initially produced review proposals only; a fresh post-restart probe
+returned unavailable under its bounded timeout. No proposed tool was executed.
+Live model latency/reliability remains unverified under concurrent test load.
+
+Focused tests: routing 76/76, page integration 20/20, evaluation 9/9, browser
+readback 8/8, API 499/499 (317 of 359 routes called; 42 documented exclusions),
+undo 34/34 and persistent undo 16/16. The public paraphrase evaluation excludes
+61 exact embedding-training overlaps: 197/205 correct, eight clarifications,
+zero confident-wrong. These existing regression phrases are not an independent
+benchmark or evidence of calibrated probabilities.
+
+Current inventory: 143 automated suites plus opt-in live checks, 359 mounted
+routes, 186 rule intents, 81 internal tools and 23 Marks profiles. The full
+strict regression result for this update is recorded below once complete.
+The earlier 139-suite pass below is historical. No assertion was weakened to
+hide the intermittent native Windows UIA fixture failure.
+
+Remaining verification: representative independently collected paraphrases,
+longitudinal reviewed feedback, physical undo/correction UX with user commands,
+and native accessibility reliability. History has not been enabled on personal
+data. This feature does not establish general self-learning or automatic
+decision-weight optimization. See the README's semantic routing section for
+settings, storage, evaluation and clearing controls.
+
 The accepted plan covers all 115 checklist items. The machine-readable inventory is
 [`capabilities.json`](capabilities.json). A pending verification status is not a claim
 that the old functionality is absent; the audit baseline must be replaced by

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-19",
+  "updated": "2026-11-20",
   "meaning": "Evidence-backed capability checklist; partial implementations and live prerequisites are recorded explicitly.",
   "capabilities": [
     {
@@ -70,9 +70,9 @@
     {
       "id": 7,
       "name": "Coreference",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
+      "evidence": ["tests/adaptive-routing-browser.test.js"],
       "blockedBy": []
     },
     {
@@ -202,10 +202,16 @@
     {
       "id": 22,
       "name": "Ambiguity ranking",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
-      "blockedBy": []
+      "evidence": [
+        "tests/intent-routing.test.js",
+        "tests/adaptive-nlu-page.test.js",
+        "tests/adaptive-routing-browser.test.js",
+        "tests/intent-evaluation.test.js"
+      ],
+      "blockedBy": [],
+      "notes": "Matching rules are ranked with explicit refinements; unrelated near ties ask. Broad natural-language ambiguity and independent accuracy calibration remain unverified."
     },
     {
       "id": 23,
@@ -392,18 +398,30 @@
     {
       "id": 43,
       "name": "Feedback learning",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
-      "blockedBy": []
+      "evidence": [
+        "tests/intent-routing.test.js",
+        "tests/adaptive-nlu-page.test.js",
+        "tests/adaptive-routing-browser.test.js",
+        "tests/intent-evaluation.test.js"
+      ],
+      "blockedBy": [],
+      "notes": "Opt-in redacted turn/outcome history, reviewed safe semantic exemplars, correction removal, weekly review proposals and adaptive review thresholds exist. No automatic rule or decision-weight rewriting; live longitudinal benefit remains unverified."
     },
     {
       "id": 44,
       "name": "Confidence scores",
-      "status": "in_progress",
+      "status": "partial",
       "phase": 1,
-      "evidence": [],
-      "blockedBy": []
+      "evidence": [
+        "tests/intent-routing.test.js",
+        "tests/adaptive-nlu-page.test.js",
+        "tests/adaptive-routing-browser.test.js",
+        "tests/intent-evaluation.test.js"
+      ],
+      "blockedBy": [],
+      "notes": "Rules retain priors; after eight reviewed labels, feedback estimates may lower confidence. Similarity is not probability. Independent calibration and representative accuracy benchmarks remain unverified."
     },
     {
       "id": 45,
@@ -848,18 +866,25 @@
     {
       "id": 94,
       "name": "Learning from mistakes across sessions",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
-      "blockedBy": []
+      "evidence": [
+        "tests/intent-routing.test.js",
+        "tests/adaptive-nlu-page.test.js",
+        "tests/adaptive-routing-browser.test.js",
+        "tests/intent-evaluation.test.js"
+      ],
+      "blockedBy": [],
+      "notes": "Confirmed safe phrase/intent examples and feedback persist locally across restarts; corrections remove matching examples and thresholds react to adverse feedback. History is off by default. General demonstration learning and longitudinal improvement remain unverified."
     },
     {
       "id": 95,
       "name": "Verification after every important step",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
-      "blockedBy": []
+      "evidence": ["tests/agent.test.js", "tests/adaptive-routing-browser.test.js"],
+      "blockedBy": [],
+      "notes": "Revision sheet contents are checked by readback, and reminders return their saved time. Desktop actions with no observer are reported as unverified."
     },
     {
       "id": 96,
@@ -872,26 +897,27 @@
     {
       "id": 97,
       "name": "Error recovery",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
+      "evidence": ["tests/adaptive-routing-browser.test.js", "tests/revision-task.test.js"],
       "blockedBy": []
     },
     {
       "id": 98,
       "name": "Idempotent actions",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
+      "evidence": ["tests/adaptive-routing-browser.test.js", "tests/revision-task.test.js"],
       "blockedBy": []
     },
     {
       "id": 99,
       "name": "Checkpoints for long tasks",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
-      "blockedBy": []
+      "evidence": ["tests/agent-runtime.test.js", "tests/revision-task.test.js"],
+      "blockedBy": [],
+      "notes": "Revision workflow can resume in the same browser tab. Background job checkpoints cover supported read-only tools."
     },
     {
       "id": 100,
@@ -987,18 +1013,19 @@
     {
       "id": 110,
       "name": "Voice and text together",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
-      "evidence": [],
+      "evidence": ["tests/adaptive-routing-browser.test.js"],
       "blockedBy": []
     },
     {
       "id": 111,
       "name": "Proactive suggestions",
-      "status": "pending_verification",
+      "status": "partial",
       "phase": null,
       "evidence": [],
-      "blockedBy": []
+      "blockedBy": [],
+      "notes": "The Assistant initiative preference enables deadline and unfinished-task suggestions. Live delivery remains to be checked."
     },
     {
       "id": 112,

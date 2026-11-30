@@ -77,27 +77,17 @@ There is also a **cinematic landing page** that introduces JARVIS: open `http://
 
 ### Implemented features and current availability
 
-This README describes the repository and the existing app at **http://localhost:3002**.
-Implemented features can still need opt-in settings, installed software or account
-setup. The following read-only status snapshot was checked on **2026-11-19**;
-it is not a permanent statement about your settings.
+JARVIS runs as one instance at [localhost:3002](http://localhost:3002). Features below may require settings, hardware, or an explicit connection. The [capability audit](docs/CAPABILITY-AUDIT.md) records isolation and live evidence separately.
 
-| Feature | Observed on this running copy | Where to use or enable it |
-|---|---|---|
-| Main JARVIS | Online on port 3002 | Dashboard and desktop JARVIS shortcut |
-| Standard desktop inspection/click/fill | Windows adapter supported; individual apps must expose controls | **Apps**; review each action |
-| Extended native actions | Supported, disabled | **Apps → Enable selection, toggles, scrolling and expansion** |
-| Isolated browser | Supported, disabled, no session running | **Apps → Background tasks and MCP tools → Isolated browser controls** |
-| Reviewed Node/Python scripts | Disabled | **Apps → Background tasks and MCP tools → Documents, data, images and reviewed code → Reviewed standalone code** |
-| Google/Microsoft accounts | Neither configured nor connected | Account panel in **Apps**; see setup below |
-| Encrypted credential vault | Windows DPAPI supported; migration not yet performed | Account panel → reviewed credential migration |
-| Local media workflows | Image processing available; Whisper installed; FFmpeg unavailable | Install/configure optional dependencies before audio extraction |
-| Emergency stop | Ready; global shortcut disabled | **Apps → Background tasks and MCP tools** |
-| Marks | Disabled, no profiles exposed in the normal UI | Explicit developer-preview configuration; see Marks below |
-
-Installed software and status checks do not prove microphone quality, real account
-access, physical hotkeys or every application workflow. The [capability report](docs/IMPLEMENTATION-PROGRESS.md)
-records implementation gaps and live verification requirements.
+| Feature | Start here |
+|---|---|
+| Find and open notes | “Pull up my physics notes”, then “use the second one” |
+| Revision workflow | Ask for a revision sheet and review reminder. Use the takeover button to pause and edit the sheet. |
+| Existing browser tabs | Select your Google Form using the local browser extension, then ask JARVIS to fill it. |
+| Windows screen reading | Name the window to inspect or read. Results depend on the controls exposed by the app. |
+| Room watch | Say “watch my room” and grant camera access. Say “stop watching the room” to release it. |
+| Expressive voice | Enable experimental Emotion Mode under **Settings → Voice**. |
+| Marks | Opt in through the launcher environment. Released profile actions and setup requirements are shown in the workspace. |
 
 ### What JARVIS can do — the full list
 
@@ -266,7 +256,7 @@ in the installed list does not mean it is currently loaded or ready for every to
 | `JARVIS_CALL_ON_REMINDERS` | Allows reminder/deadline calls after calling is configured | Unset, reminder calls disabled |
 | `JARVIS_CALL_QUIET_HOURS` | Local-time quiet interval for reminder calls | `22:00-07:00` |
 | `JARVIS_PHONEHUB_HOST` | Explicit private-interface address for the optional HTTPS Phone Hub gateway | Unset, gateway disabled |
-| `JARVIS_MARKS` | Specialist workspace release mode | Unset, disabled; `preview` explicitly enables developer preview; `enabled` requires every profile to be verified |
+| `JARVIS_MARKS` | Specialist workspace release mode | Unset, disabled; `preview` explicitly enables developer preview; `enabled` exposes individually verified profiles |
 | `JARVIS_MARKS_OLLAMA_URL` | Loopback Ollama endpoint for Marks local-only profiles | Falls back to `OLLAMA_URL`; use a numeric loopback address |
 | `JARVIS_MARKS_LOCAL_MODEL` | Installed Ollama model for Marks local chat | Falls back to `JARVIS_MODEL` |
 | `JARVIS_MARKS_PORTABLE_MODEL` | Installed local model of at most 2 GiB for Mark 5 | Unset; configure before using that model path |
@@ -364,6 +354,20 @@ Open **Today → FM Radio**. The list follows the **Home City** in Settings unti
 
 The routine editor previews how each step parses and explains that unattended test runs execute only steps allowed by JARVIS's safety rules. Test runs can perform real actions, so review the preview and confirm before running. Scheduled/automatic routines can be paused or resumed from the Tasks panel; manual runs remain available.
 
+### Make a revision sheet and schedule a reminder
+
+Say or type “Find my latest physics notes, make a revision sheet, and remind me at 7 tonight.” JARVIS looks for matching text, Markdown, and text-based PDF files and asks you to choose when needed. It saves a Markdown sheet with recall prompts and an answer key. Use **Open revision sheet** in the reply, or say “open it” or “move that reminder to 8.” If saving the reminder fails after the sheet is ready, say “try again” to finish scheduling.
+
+For a handoff, say “Pull up my physics notes, make a revision sheet, and remind me tomorrow at 7pm.” JARVIS requests opening the notes you select and pauses after verifying the draft. Select **Edit revision sheet**, save your changes in the editor, and say “continue from here” or use the button in chat. JARVIS reads back the file you edited, preserves your changes, and finishes the requested reminder. Use **Take over study task** during a run to pause at the next draft checkpoint. If the task is paused after a reload, say “show revision task” to bring back its controls. “Cancel the revision sheet” ends the paused task and keeps the saved draft.
+
+Use **Assistant initiative** in Settings to opt into suggestions about deadlines and unfinished tasks. Set individual reminders and named routine schedules in **Tasks**, or configure the **Morning daily briefing** in Settings. Keep a JARVIS tab open for scheduled routines and briefings.
+
+### Log activity and get a suggested next step
+
+Say “Log 40 minutes on DBMS joins,” “How much time did I spend on DBMS this week?” or “Show activity log.” The report combines manual entries with completed focus sessions. To correct a manual entry, use its number from the latest report in the same tab, as in “Edit activity 1 to 35 minutes on DBMS joins.”
+
+Use **Brief me** for a suggested task with the reason it was chosen. JARVIS considers deadlines, a paused revision sheet in the current tab, open tasks, and recent activity. It checks study hours, classes, and any connected calendar before suggesting a study block. Click an offered action to open the paused task, start a focus session, or set a 30-minute reminder. The daily briefing schedule remains opt-in.
+
 ### Notes and capture inbox
 
 **Notes** combines notes saved with “remember that…” or “save a voice note…” and dated Quick Capture entries saved with “jot down…”. Entries show their source and time. Search by words or filter by date. “Show what I captured today” and “Show what I captured yesterday” open the corresponding view and a numbered preview.
@@ -440,6 +444,10 @@ JARVIS binds approval to the inspection, control, action and exact field text. A
 
 A successful fill is verified by reading back the field’s value. A click is reported as accepted by the application; inspect the resulting view to verify its effect. Apps and websites expose different accessibility patterns, so the available controls can differ from their visual appearance.
 
+### Fill an existing Google Forms tab
+
+Load the repository's `browser-extension` folder as an unpacked extension in Chrome or Edge. Open the form you want to fill, click the JARVIS Google Forms extension on that tab, then ask JARVIS to complete the form. Drafting uses an installed local Ollama model. JARVIS reports the values it could fill and verify in the tab. Review them, fill any blanks, and submit the form in the browser.
+
 ### Optional calendar and Home Assistant
 
 In **Settings → Connected Services**, you can connect a read-only HTTPS iCalendar feed and/or a Home Assistant server. Calendar events appear on Today for the next 14 days. Free-slot searches also take recurring and all-day events into account and flag incomplete calendar coverage. The calendar feed URL and Home Assistant access token are kept in `~/jarvis/.config.json` and are never returned to the page after saving. Home Assistant exposes supported lights, switches, scenes, fans and covers on Today; each control asks before sending a change and checks the reported state afterward where possible. Natural commands such as “turn on desk lamp” are also supported when the device name matches uniquely. Sensors are shown as read-only. Disconnect either service from Settings to remove its saved credentials. These integrations remain unavailable until you connect and configure them.
@@ -489,7 +497,7 @@ In **Settings → Connected Services**, you can connect a read-only HTTPS iCalen
 - **Remembers you:** "my name is Tejas", "remember that my exam is on Friday", "what do you know about me?", "forget …".
 - **Remembers the conversation:** a rolling summary carries earlier chat into new questions, so long sessions never lose the plot. "What were we talking about?" recalls the thread.
 - **Edit / regenerate / delete:** ✏️, 🔄 and ✕ on messages; also "regenerate", "try again", "delete my last message".
-- **Command learning:** when JARVIS guesses an unfamiliar phrase correctly, it offers to remember it, so next time it runs instantly. "What have you learned?" / "forget everything you've learned".
+- **Command learning:** reviewed exact aliases can reuse an existing command. Optional semantic learning generalizes confirmed safe phrase/intent examples, with fresh arguments and action review; see [semantic routing and feedback](#semantic-routing-and-feedback--intent-routingjs-adaptive-nlu-pagejs). "What have you learned?" / "forget everything you've learned".
 - **"Why did you do that?"** explains the last action from what actually happened, not a fresh guess.
 - **Honest AI:** the chat AI is told it cannot create, save, open or run anything by writing a reply — it never claims "saved as calculator.html" unless JARVIS really did it. Asking for code gives it room for a whole page (no answers cut off half-way).
 - Voice persona lines live in `persona.js` — edit them to taste.
@@ -505,6 +513,12 @@ In **Settings → Connected Services**, you can connect a read-only HTTPS iCalen
 - **Misheard words are repaired** (spoken input only): "front and" / "front end" → frontend, "v s code" → vs code, "java script" → javascript, "fold her" → folder, "calculate her" → calculator… — always checked against the words around them, so "front and back of the page" stays as it is. JARVIS also waits for the recogniser's *final* words before acting (it no longer sends an unfinished "front"), and picks the best of its three guesses.
 - **Settings → Test my mic** — say 14 command words ("frontend", "create a folder", "VS Code"…) and see what the mic heard and what JARVIS repaired, as a score.
 - **Neural voices** for FRIDAY, Telugu and Kannada (Microsoft's neural voices, work in any browser). **Online translation** makes Telugu/Kannada answers as good as English ones. Both send the *reply text* online and can be turned off in Settings.
+
+### Emotion Mode (experimental)
+
+Emotion Mode is off by default. Open **Settings → Voice → Emotion Mode** or say “turn on Emotion Mode”. Use **Play Sample** to test it. Automatic emotion follows conversational cues, and you can select a tone, pace or accent for Latin-script replies. Rumik synthesizes reply text in Hindi, Telugu, Tamil, Kannada and Indian English. The existing microphone and Whisper settings still control speech input.
+
+The optional Windows prototype expects `D:/AI-Models/rumik-lite` and the Phase 1 CUDA Python environment. Synthesis runs locally. JARVIS can release an idle Qwen model it used when the GPU needs more space, and background work can wait for speech. Each clip releases Rumik resources when finished. A later Qwen reply may need to reload its model. Cold synthesis can take about a minute. Say “stop” to interrupt or “turn off Emotion Mode” to return to the standard voice. Failures fall back to the standard voice and show a reason in Voice settings. [Rumik model card and non-commercial license](https://huggingface.co/rumik-ai/rumik-oss-1)
 
 ### Skill Hub, browser recovery, diagnostics and saved workflows
 
@@ -639,11 +653,9 @@ removing their plaintext configuration fields. It does not connect an account or
 encrypt every other secret and historical backup. Copying the DPAPI vault to a
 different Windows user is not a portable credential backup.
 
-### Marks specialist workspaces (developer preview)
+### Marks specialist workspaces
 
-**Marks is not enabled in a normal launch.** All 23 catalog entries currently have
-preview status; `JARVIS_MARKS=enabled` keeps the release gate closed until every
-profile is verified. To explicitly try the developer preview, set
+**Marks is not enabled in a normal launch.** Set `JARVIS_MARKS=enabled` to use released profiles. Standard supports everyday requests, Mark 17 verifies exact files, and Mark 22 supports time, date, and arithmetic. Other profiles remain in preview. To explicitly try the developer preview, set
 `JARVIS_MARKS=preview` in the launch environment, restart the same JARVIS instance,
 and open **Marks** or `http://localhost:3002/marks.html`. Each tab starts with Standard.
 Remove the environment setting and restart to return to ordinary startup.
@@ -1062,6 +1074,8 @@ environment variables. Enabling one of these does not automatically enable the o
 - **Local listener.** The main server binds to `127.0.0.1:3002` and checks Host, Origin and sensitive read requests. Optional Tailscale access and the separate HTTPS Phone Hub gateway require their own setup.
 - **AI and online services.** Local Ollama inference runs on the laptop. A selected cloud model receives the request and any file excerpt, clipboard text or screenshot used for that request. Web research, feeds, streaming, phone notifications, translation and neural voices use their configured online services.
 - **Application actions.** Window inspection runs on demand through Windows accessibility. Password controls are omitted. Click/fill and enabled extended native actions require exact one-time server approvals, and an action consumes its inspection. The separate browser adapter rechecks page content, labels and form values before acting.
+
+To fill a Google Form, say “Complete the Google Form” or “There is a Google Form tab, complete that.” If the form is in your regular browser, paste its respondent link into the reply. JARVIS uses a local AI model to fill factual answers directly in its isolated Google Forms tab. Review the answers in that tab. JARVIS can submit from the final page after a separate approval. Enter personal answers and complete sign-in or page navigation in the isolated browser as needed. JARVIS reports a verified submission only after detecting a confirmation.
 - **Connected-service credentials.** Calendar feed URLs and Home Assistant tokens are stored in the server configuration. Settings returns connection status while keeping saved credentials server-side.
 - **Recent local features.** Workspace checkpoints, podcast subscriptions/positions and held-alert recaps use the shared local state. Selected local audio plays from a browser file URL, and PDF OCR uses local Windows rendering and recognition.
 - **Online extras:** the Online tools switch controls its associated tools, not every possible network call. Cloud model selection, browser speech recognition, connected accounts, translation and neural voices have their own settings and consent paths. Translation and neural voices default to enabled and can be switched off.
@@ -1186,7 +1200,7 @@ Everything starts in `handleUser(text, source)` in `script.js`. `source` is `tex
 | 8 | **Routines** | `Routines.match` | a routine called by name | — |
 | 9 | **Fixed agent goals** | `Agent.*Goal` helpers | taught phrases, dev-environment, learn/create-project, design-prompt, guided templates | — |
 | 10 | **Multi-step router** | `Agent.route` → `Agent.handleMulti` | 2+ actions in one sentence → plan, validate, preview, **EXECUTE** | route: *multi-step agent* |
-| 11 | **Classify** | `NLU.normalize` → `resolvePending` → `NLU.classify` | `resolvePending` first turns answers to *JARVIS's own questions* ("Did you mean…?" → yes / 2, a file name, a place, "yes" to a confirmation) into the command they complete; otherwise text → `{ intent, confidence, args, tool }` (first matching rule wins) | log: `intent: X · conf 0.94` |
+| 11 | **Classify** | `NLU.normalize` → `resolvePending` → `NLU.classify` | `resolvePending` first turns answers to *JARVIS's own questions* ("Did you mean…?" → yes / 2, a file name, a place, "yes" to a confirmation) into the command they complete; otherwise text → `{ intent, confidence, args, tool }` (matching rules are ranked) | log: `intent: X · conf 0.94` |
 | 12 | **Decide** | `Decider.signals` + `Decider.decide` | picks the route, the reason, the payload, a confidence; may *override* a weak rule match | inspector rows *Decision* / *Signals* |
 | 13 | **Medium-confidence check** | `CONFIRM_INTENT` | a *spoken* command at 0.60–0.85 → "Did you mean …?" (Yes / No) | route: *medium confidence → asked first* |
 | 14 | **Execute** | `executeTool(p)` → `callTool('/tool/…')` | the command runs (confidence ≥ 0.85) | ☰ log `tool` lines · browser Network tab |
@@ -1197,8 +1211,8 @@ Everything starts in `handleUser(text, source)` in `script.js`. `source` is `tex
 
 A few properties worth knowing when debugging:
 - **Order is meaning.** Skills run before routines, before the multi-step router, before the classifier. A phrase that "does the wrong thing" is often being taken by an earlier stage — check the inspector's *Route* row first.
-- **The classifier is first-match.** `nlu.js` tries its rule table (`R`, 186 distinct intents) top to bottom and returns the first rule that matches, then applies a few *sanity checks* that can change or downgrade the result (e.g. a device word inside a question drops to 0.6). Rule **order** therefore matters.
-- **0.85 is the line.** At or above it a command runs directly; below it the request goes to the decider's fallbacks / the AI. The decider sits *on top of* the classifier and may overrule a weak match (for example "open the nearest ATM" is caught by the generic "open a web page" rule, but the decider sends it to Maps).
+- **The classifier ranks matches.** `nlu.js` collects matches across its 186 rule intents, scores their coverage and confidence, and applies explicit refinement relationships for overlapping commands. Unrelated near ties require clarification. Reversing the rule table is tested; row order no longer chooses the intent.
+- **0.85 is the default fast-path threshold.** Clear rule commands keep the immediate path, subject to existing permissions. Weak or ambiguous matches can use semantic hints and the structured router below. Review requirements and feedback thresholds can still hold a high-scoring command. Confidence numbers and embedding similarities are not established probabilities of correctness.
 
 ### 11.3 Understanding layer
 
@@ -1224,9 +1238,30 @@ A few properties worth knowing when debugging:
 #### Rule engine — `nlu.js`
 - **What it does:** understands clear commands instantly, offline.
 - **`normalize(raw, wakeWord)`:** strips the wake word and leading filler (`LEAD_FILLER`: "umm", "hey") and politeness (`LEAD_POLITE`: "can you please", "i want you to"), trailing politeness (`TRAIL`), fixes known abbreviations (`TYPOS`: plz → please), converts number words ("fifty" → 50). Returns `{ text, original, … }`.
-- **`classify(norm, ctx)`:** walks the rule table `R` — entries like `['CREATE_FOLDER', /…/, 0.96, 'createFolder']` where the test is a regex or a function — and returns the first match with its **fixed confidence**, then applies sanity checks (questions about devices, "open <unknown>" → best web page, file names → READ_FILE, `node.js` is not a file, …). A typo pass (`corrected`) retries with fuzzy-fixed text and keeps the result only if it reaches ≥ 0.85. No match → `CONVERSATION 0.50`. Follow-ups ("and firefox too", "close it") use `ctx.lastIntent` / `ctx.lastApp`.
+- **`classify(norm, ctx)`:** evaluates matching entries in `R` (regex or function), extracts their arguments, ranks candidates and applies sanity checks (questions about devices, file names, `node.js` is not a file, …). The result includes up to five candidates; `rankScore` orders them and is not a probability. Unrelated near ties set `ambiguous` and `needsReview`. A typo pass (`corrected`) retries with fuzzy-fixed text and keeps the result only if it reaches ≥ 0.85. No match → `CONVERSATION 0.50`. Follow-ups ("and firefox too", "close it") use `ctx.lastIntent` / `ctx.lastApp`.
 - **Helpers:** `parseWhen` / `parseDate` / `parseRepeat` (times and repeats), `findApp` / `findSite` (apps and sites), `parseCodeAsk` (coding-AI phrases), `inferFileNames` (a file name from what it's for), `suggest` ("did you mean one of these" examples).
 - **Debug:** `NLU.classify(NLU.normalize('…','jarvis'), {})` in the console, or in plain Node: `node -e "eval(require('fs').readFileSync('nlu.js','utf8')+';global.NLU=NLU;'); console.log(NLU.classify(NLU.normalize('open chrome','jarvis'),{}))"`. `tests/nlu.test.js`, `coverage.test.js`, `paraphrase.test.js`.
+
+#### Semantic routing and feedback — `intent-routing.js`, `adaptive-nlu-page.js`
+
+Unclear requests can go to a tool-free answer, ask for a missing detail, preview a single action, or propose a workflow. If the router times out on an ordinary question, the answer engine can still respond. Questions that require current sources retain the **Online tools** setting.
+
+After an incorrect app or website opens, say “wrong, I meant WhatsApp Web, not WhatsApp.” Review the corrected action, then choose **Remember** or **Just this time**. Saved app-opening corrections match equivalent wording for the same target and scope. Explicit desktop wording selects the desktop app. Use `edit learned command "open whatsapp" to "open whatsapp web"` to update an alias, or `forget command "open whatsapp"` to remove it.
+
+For a new goal that needs several tools, JARVIS can propose a workflow for review. After every step is verified, it offers to save the request phrase as a command. Running that saved command validates its steps and previews them again.
+
+Open **Apps → Background tasks and MCP tools → Understanding, feedback and learning**. Semantic routing is enabled by default; **local learning history is off by default**. The switches are separate: semantic routing can work without recording command history.
+
+- **Local semantic hints:** `intent-exemplars.json` contains 393 public phrases extracted from the coverage suite, spanning 187 labels (186 rule intents plus the special `NEGATED` label). A cached `nomic-embed-text` index ranks intents for weak rule matches. It nominates an intent, never a target, old arguments or an action permission. The embedding endpoint must be loopback Ollama. Install the model explicitly with `ollama pull nomic-embed-text`; JARVIS never downloads it automatically. Both phrases and queries use the model's [`classification: ` task prefix](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5). Cold builds take time; unavailable embeddings leave the validated structured router available.
+- **Structured single-command router:** the configured chat model receives the request and all 81 current internal tool schemas. It must return a tool with arguments, a missing-information question or chat. Unknown tools, extra fields and invented argument values are rejected; the existing registry validates the step. Every inferred action gets an exact tool/arguments readback, including safe tools and low-confidence proposals. Approval lasts two minutes, is single-use, is invalidated by emergency stop/resume, and triggers `/api/agent/validate` again before the existing agent executes it. Original tool permissions and confirmations still apply. Missing-detail replies retain the pending request for up to ten minutes; clear new commands replace it.
+- **Optional feedback history:** opting in records bounded command text, intent, confidence, route, categorical outcome and boolean decision signals locally. Recognized secrets are redacted; redaction is not a comprehensive secret or PII detector. Screenshots, tool arguments and outputs are excluded. Events expire after 30 days and are capped at 2 MiB / 2,500 rows. Correction, approval, decline, execution outcome, successful undo and conservative possible-rephrase signals are linked to turns. Undo and rephrase count as weak signals only within 30 seconds; a rephrase is not a confirmed error.
+- **Confirmed semantic examples:** reviewed safe-tier interpretations and safe, explicitly confirmed TEACH mappings may add phrase/intent examples. Risky or server-approval tools cannot become semantic exemplars. Future requests still supply fresh arguments and require the inferred-action readback. Explicit correction removes the matching personal example. Up to 500 confirmed examples remain until **Clear**; switching history off stops new capture but retains saved data. Clear deletes this learning store and disables capture; chat history and older exact-match TEACH aliases have separate storage and controls.
+- **Feedback affects review:** per-intent thresholds rise with explicit corrections and weak signals. After eight reviewed labels, a smoothed approval/correction estimate can lower confidence; it never raises it. Sparse data is labelled insufficient. `needsReview` and decision confidence at or below 0.75 ask first, including safe tools. These estimates are not proven calibrated accuracy, and decision weights do not tune themselves automatically.
+- **Weekly review:** while history is enabled, a local timer creates a seven-day misses report once a week. **Review report** also shows current route outcomes, decision signals, thresholds, escaped regex suggestions and test proposals. A developer must supply the correct expected intent and review any rule change; the report never rewrites code or installs rules.
+
+The fixed files under the JARVIS home are `.intent-learning.json` (settings and confirmed examples), `.intent-events.jsonl` (events), `.intent-vectors.json` (embedding cache) and `.intent-weekly.json` (review report). The nine `/api/routing/*` endpoints require the local same-origin page and are not exposed as phone tools. **Build semantic index** creates/rebuilds the cache; its status is refreshed when the panel opens.
+
+Run `node scripts/evaluate-intents.js` for a per-intent report at `tests/intent-evaluation.json`. The public paraphrase check is **197/205 correct, eight deferred, zero confident-wrong**, excluding 61 exact overlaps with the embedding examples. The fixed routing regressions passed **16/16**. The existing rules were developed using these tests: this is a regression measurement, not an independent benchmark. Suggested thresholds are review data, not automatically applied calibration. Focused coverage: `intent-routing.test.js`, `adaptive-nlu-page.test.js`, `adaptive-routing-browser.test.js` and `intent-evaluation.test.js`.
 
 #### Context engine — `script.js` (`ctx`, `setFocus`, `scopeFrom`, `resolveProject`)
 - **What it does:** makes "there", "it", "the second one", "the same project" mean something.
@@ -1426,7 +1461,7 @@ When **Settings → Show how I understood you** is on (or you ask "how did you u
 ### 11.14 Adding to JARVIS — a checklist
 
 **A new command** ("what time is sunset"):
-1. `nlu.js` — add a rule to `R`: `['SUNSET', /regex/, 0.93, 'sunset']` (mind the order — first match wins; keep it above any broader rule that would catch it).
+1. `nlu.js` — add a rule to `R`: `['SUNSET', /regex/, 0.93, 'sunset']` (check competing matches and add an explicit refinement relationship when this intentionally specializes a broader rule).
 2. `script.js` — add `case 'SUNSET':` in `executeTool`; call the server with `callTool`, record `setFocus` / `Undo.push` if it changes something, return `{ text, speak, … }`.
 3. `server.js` (or a module) — add the route; validate every argument; use `approvedChange` for anything that writes outside `~/jarvis`.
 4. `agent-tools.js` — add the intent to `INTENT_TIERS` if it isn't *safe*; add a `TOOLS` entry (+ `LLM_TOOLS` in `script.js`) if the AI and planner should be able to use it.
@@ -1583,7 +1618,7 @@ Opt-in checks on the real laptop — sets volume and brightness and opens/closes
 npm run test:live
 ```
 
-The source/isolated-runtime inventory checked on **2026-11-19** contains **139 automated suites**, plus the opt-in live suite, **350 distinct mounted API routes**, **186 rule intents**, **81 registered agent tools**, and **23 Marks profiles**. These are snapshot counts: concurrent development can change them during a run. External MCP tools are separate from the internal registry; Marks profile names are not additional NLU intents. The earlier strict full-run log records all 139 suites passing for that changing-tree revision; this documentation comparison did not rerun the full suite or certify subsequent edits. Current implementation evidence and remaining live prerequisites are tracked in [IMPLEMENTATION-PROGRESS.md](docs/IMPLEMENTATION-PROGRESS.md).
+The source/isolated-runtime inventory checked on **2026-11-20** contains **143 automated suites**, plus the opt-in live suite, **359 distinct mounted API routes**, **186 rule intents**, **81 registered agent tools**, and **23 Marks profiles**. These are snapshot counts: concurrent development can change them during a run. External MCP tools are separate from the internal registry; Marks profile names are not additional NLU intents. The earlier 139-suite pass belongs to an older changing-tree revision; it does not certify these additions. Current test evidence and remaining live prerequisites are tracked in [IMPLEMENTATION-PROGRESS.md](docs/IMPLEMENTATION-PROGRESS.md).
 
 Windows CI runs `npm ci` and `npm test` on Node 22 and 24 with `JARVIS_REQUIRE_ALL` unset. To require every suite locally, use the shell-appropriate form below.
 
@@ -1603,7 +1638,7 @@ For focused checks of the recent features, run `node tests/daily-features.test.j
 | `fm-radio.test.js` | City/frequency resolution, station choice and saved favourites. |
 | `desktop-automation.test.js` | Exact-target approval, altered-text and replay rejection, expiration, password omission, native WPF field/button actions and an isolated private-browser website fixture. |
 | `coverage.test.js` | Phrase checks for all 186 rule intents, plus special handling such as negation; fails if a new rule intent has no phrase |
-| `api.test.js` | Uses a real isolated server and a coverage gate for every mounted API route (350 in the latest snapshot). The route inventory distinguishes requested endpoints and documented exclusions. Checks include success and refusal paths. |
+| `api.test.js` | Uses a real isolated server and a coverage gate for every mounted API route (359 in the latest snapshot). The route inventory distinguishes requested endpoints and documented exclusions. Checks include success and refusal paths. |
 | `nlu-phase1.test.js`, `task-control.test.js` | Command semantics, corrections, emergency cancellation, stale approvals, and opt-in shortcut helper lifecycle |
 | `agent-runtime.test.js` | Failure matching, context bounds, accessibility fallback, durable jobs, cancellation, restart recovery and permission exclusions |
 | `job-budgets.test.js` | Future starts, runtime deadlines, hung-tool cancellation and model-call limits |
@@ -1741,7 +1776,7 @@ node -e "const D=require('./decider.js'); console.log(D.decide(D.signals('neares
 | Symptom | Likely cause | Look at |
 |---|---|---|
 | It answers like a chatbot instead of doing the thing | no rule matched: inspector shows `CONVERSATION · confidence 0.50` | add a rule in `nlu.js` + phrases in `coverage.test.js` (see [11.14](#1114-adding-to-jarvis--a-checklist)); try the phrase in the console with `NLU.classify` |
-| It does the **wrong** thing confidently | an earlier or broader rule matched first (rules are first-match); or a stage before the classifier took it | inspector *Intent* and *Route*; find the earlier rule in `nlu.js` `R`; check skills / routines / agent goals (stages 7–10 in [11.2](#112-one-request-step-by-step)) |
+| It does the **wrong** thing confidently | a competing rule outranked the intended one; or a stage before the classifier took it | inspector *Intent* and *Route*; inspect `candidates` and refinement relationships in `nlu.js`; check skills / routines / agent goals (stages 7–10 in [11.2](#112-one-request-step-by-step)) |
 | It searched the web (or didn't) when it shouldn't (should) | the decision engine read the signals differently | inspector *Decision* + *Signals*; `Decider.signals('…', {})` in the console; `decider.js`; add a case to `tests/decider.test.js` |
 | "Opening Google Maps / a web page" for something local (or vice-versa) | a conflict between signals (place vs local, action vs place) | inspector confidence ≤ 0.75 = a conflict; the order in `Decider.decide` |
 | It says the web is needed but nothing happens | **Online tools** is off | Settings → Online tools; the reply offers **ENABLE ONLINE TOOLS & SEARCH** |
@@ -1803,10 +1838,7 @@ you connected the main Apps panel or the separate Marks preview. They do not sha
 tokens or redirects. Main connections require this Windows user's vault; Marks
 connections clear when the server restarts. Reconnect through the correct panel.
 
-**Marks is missing or disabled.** Normal startup hides it. All profiles remain
-preview, so `JARVIS_MARKS=enabled` does not promote them. Use the explicit developer
-preview procedure in [docs/MARKS.md](docs/MARKS.md); selecting a Mark in chat cannot
-bypass that gate.
+**Marks is missing or disabled.** Normal startup hides it. Use `JARVIS_MARKS=enabled` for released profiles or `JARVIS_MARKS=preview` for experimental profiles, then restart JARVIS. Check the profile card for missing setup. [Marks setup](docs/MARKS.md)
 
 **Credential migration or vault access fails.** Main encrypted credentials belong
 to the Windows user who created them. Review the vault status and configuration
@@ -1887,7 +1919,7 @@ backups and unrelated service credentials have separate storage and recovery rul
 - Hindi/Hinglish support is a constrained command layer, not feature parity with English or a new fully supported microphone language. Generated language smoke tests are not a held-out voice/accent benchmark.
 - Main account connections are read-only and bounded; provider writes, sending and exhaustive mailbox/drive search are not implemented. Marks uses its separate preview connection and session tokens.
 - Reviewed Node/Python execution runs as the Windows user. Approved working folders, a timeout and separate browser profiles do not provide VM isolation or guarantee containment of arbitrary script side effects.
-- Marks is developer preview, with live acceptance still required. Its worker lanes perform supported read-and-draft tasks, not unrestricted parallel desktop agents. Sentry watches stop with the server session.
+- Marks is opt-in. Released actions are limited to the profiles described above. Preview actions still need live checks. Sentry watches stop with the server session.
 - The 115-capability checklist remains partly implemented. General demonstration learning, speaker identity, broad automatic replanning, monetary budgets and complete data-forgetting coverage are not established by the existing tests. See [implementation progress](docs/IMPLEMENTATION-PROGRESS.md).
 - The media player uses browser-supported codecs. Spotify and YouTube use official provider pages, and local file selections must be made again after reloading the page.
 - Availability suggestions depend on the accuracy of your timetable, deadlines and calendar coverage. Regional news covers the city/language feeds listed above.
