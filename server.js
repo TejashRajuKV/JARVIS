@@ -274,7 +274,7 @@ app.get('/api/state.js', (req, res) => {
 });
 // The lists that more than one tab (or the phone page) can change. When one changes, every OTHER tab is told at once and takes the new copy, so a tab that was
 // open all morning no longer writes its old todos/classes/expenses over what another tab just saved (the page writes whole lists, so the last writer used to win).
-const SYNC_KEYS = new Set(['jarvis.todos', 'jarvis.reminders', 'jarvis.deadlines', 'jarvis.classes', 'jarvis.attendance', 'jarvis.marks', 'jarvis.studyPlans', 'jarvis.expenses', 'jarvis.habits', 'jarvis.memory', 'jarvis.budget', 'jarvis.workspaces', StateMerge.RECEIPTS]);
+const SYNC_KEYS = new Set(['jarvis.todos', 'jarvis.reminders', 'jarvis.deadlines', 'jarvis.classes', 'jarvis.attendance', 'jarvis.marks', 'jarvis.studyPlans', 'jarvis.expenses', 'jarvis.habits', 'jarvis.memory', 'jarvis.budget', 'jarvis.workspaces', 'jarvis.activityLog', StateMerge.RECEIPTS]);
 // "Only one tab says it": every open tab runs the same alert checks, so each would announce the same class or warning. A tab asks to CLAIM an alert first; the first asker
 // wins for `ttlSec` seconds and every other tab is told no. (In memory only: after a restart, the first tab to ask wins again.)
 const claims = new Map();

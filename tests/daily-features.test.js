@@ -24,6 +24,41 @@ function fakeAudio() {
 }
 
 (async () => {
+  {
+    const Activity = require('../activity-log');
+    const now = +new Date(2026, 10, 25, 10);
+    const activityState = new Map();
+    const activity = Activity.create({
+      store: { get: (key, fallback) => activityState.get(key) ?? fallback, set: (key, value) => activityState.set(key, value) },
+      id: () => 'manual-fixture',
+      now: () => now,
+      focusHistory: () => [{ t: now - 60000, min: 25, subject: 'DBMS' }, { t: now - 7 * 86400000, min: 99, subject: 'DBMS' }],
+    });
+    check('activity', 'logs, totals existing focus and manual entries, and shows both sources',
+      /Logged 40/.test(activity.command('Log 40 minutes on DBMS joins').text) &&
+      /65 minutes/.test(activity.command('How much time did I spend on DBMS this week?').text) &&
+      activity.command('Show activity log').card.map(row => row[0].split(' · ')[1]).join() === 'Manual,Focus timer');
+    check('activity', 'an edit updates the same manual record and a timer row cannot be edited',
+      /Updated to 35/.test(activity.command('Edit activity 1 to 35 minutes on DBMS joins').text) &&
+      /manual entry number/.test(activity.command('Edit activity 2 to 30 minutes on physics').text) &&
+      activityState.get(Activity.key).length === 1);
+    check('activity', 'invalid minutes and questions about logging never write data',
+      /Enter 1/.test(activity.command('Log 0 minutes on DBMS').text) &&
+      activity.command('How do I log 40 minutes on DBMS?') === null);
+    const completed = { id: 'd1', title: 'Finished task', done: true, due: now - 1 };
+    const deadline = { id: 'd2', title: 'DBMS exam', due: now + 86400000 };
+    const paused = { id: 'draft', topic: 'DBMS' };
+    check('briefing', 'a paused draft matches its near deadline, but an unrelated overdue deadline wins',
+      Activity.pick({ now, deadlines: [completed, deadline], todos: [], paused }).id === paused.id &&
+      Activity.pick({ now, deadlines: [deadline, { id: 'older', title: 'Physics', due: now - 5000 }], todos: [], paused }).id === 'older');
+    const entry = activityState.get(Activity.key)[0];
+    check('activity sync', 'a stale tab cannot revert a newer edit and a distinct entry is retained',
+      mergeState(Activity.key, [entry], [{ ...entry, min: 10, updated: entry.updated - 1 }, { ...entry, id: 'other' }], [entry.id])
+        .value.some(row => row.id === entry.id && row.min === 35) &&
+      mergeState(Activity.key, [entry], [{ ...entry, id: 'other' }], []).value.length === 2);
+
+  }
+
   const notes = [{ key: 'note', value: 'DBMS demo moved to Friday' }, { key: 'name', value: 'DBMS Friday' }, { key: 'note', value: 'Buy a notebook' }];
   check('notes', 'search finds only note records with every search word in any order', Daily.noteSearch(notes, 'Friday dbms').map(note => note.value).join() === 'DBMS demo moved to Friday');
   check('notes', 'quick note and workspace commands retain the original case', Daily.parse('Save a voice note: DBMS demo').text === 'DBMS demo' && Daily.parse('Resume my DBMS workspace.').name === 'DBMS');

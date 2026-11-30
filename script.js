@@ -50,7 +50,7 @@ const store = (() => {
   let timer = null;
   // What this tab last knew to be on the server for the lists that several tabs edit (their ids), so the server can tell "I deleted it" from "another tab added it"
   // when this tab saves a whole list (statemerge.js). Updated when the page loads, when another tab's change is taken, and when a save is acknowledged.
-  const MERGE_KEYS = /^jarvis\.(todos|deadlines|classes|studyPlans|expenses|habits|memory|marks|attendance|actionReceipts|workspaces)$/;
+  const MERGE_KEYS = /^jarvis\.(todos|deadlines|classes|studyPlans|expenses|habits|memory|marks|attendance|actionReceipts|workspaces|activityLog)$/;
   const idsOf = s => { try { const v = JSON.parse(s); if (Array.isArray(v)) return v.every(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null) ? v.map(x => x.id) : null; return v && typeof v === 'object' ? Object.keys(v) : null; } catch (e) { return null; } };
   const synced = {}, sentSeq = {};
   for (const k of Object.keys(cache)) if (MERGE_KEYS.test(k)) { const ids = idsOf(cache[k]); if (ids) synced[k] = ids; }
@@ -61,7 +61,7 @@ const store = (() => {
     if (!keys.length) return;
     const sent = {}; keys.forEach(k => { sent[k] = pending[k]; });
     const base = {}; keys.forEach(k => {
-      if (MERGE_KEYS.test(k) && pending[k] !== null && (synced[k] || k === 'jarvis.workspaces')) base[k] = synced[k] || [];
+      if (MERGE_KEYS.test(k) && pending[k] !== null && (synced[k] || ['jarvis.workspaces', 'jarvis.activityLog'].includes(k))) base[k] = synced[k] || [];
     });
     // From the moment this save leaves, what it carries counts as known to the server: a later save (sent before this one is answered) must not mistake this tab's
     // own items for another tab's additions, or treat what it deletes next as someone else's. If the save fails, the old knowledge is put back.
@@ -1799,6 +1799,7 @@ if (serverScheduler && 'EventSource' in window) {
     'jarvis.attendance': v => { attendance = v || {}; }, 'jarvis.marks': v => { marks = v || []; }, 'jarvis.studyPlans': v => { studyPlans = v; }, 'jarvis.memory': v => { memory = v; },
     'jarvis.actionReceipts': v => { if(typeof ActionReceipts!=='undefined')ActionReceipts.adopt(v); },
     [DailyFeatures.key]: () => renderSavedWorkspaces(),
+    [ActivityLog.key]: () => {},
     'jarvis.expenses': () => {}, 'jarvis.habits': () => {}, 'jarvis.budget': () => {},       // read from the store each time they are used
   };
   // A backup was restored or imported (from this tab or another one): everything on screen is out of date, so reload rather than risk writing the old copy back.
@@ -1808,7 +1809,7 @@ if (serverScheduler && 'EventSource' in window) {
     const ev = JSON.parse(e.data), take = SYNCED[ev.key];
     if (!take || ev.src === TAB_ID) return;
     if (ev.value === null && !/budget/.test(ev.key)) return;
-    if (/memory|todos|reminders|deadlines|classes|studyPlans|expenses|habits|actionReceipts|workspaces/.test(ev.key) && !Array.isArray(ev.value)) return;
+    if (/memory|todos|reminders|deadlines|classes|studyPlans|expenses|habits|actionReceipts|workspaces|activityLog/.test(ev.key) && !Array.isArray(ev.value)) return;
     if (!store.adopt(ev.key, ev.value)) return;
     take(ev.value);
     try { renderTasks(); if (ev.key === 'jarvis.memory' && typeof renderMemory === 'function') renderMemory(); if (typeof renderDash === 'function') renderDash(); if (typeof Routines !== 'undefined') Routines.render(); } catch (err) { /* a panel that is not drawn yet */ }
@@ -2314,6 +2315,8 @@ let stats = store.get('jarvis.stats', {});
 let triggers = store.get('jarvis.triggers', []);       // [{id,routineId,routineName,when,label,cooldownMin,enabled}] — the server watches these (scheduler.js)
 const saveTriggers = () => { store.set('jarvis.triggers', triggers); renderTriggers(); };
 let sessions = store.get('jarvis.sessions', []);       // [{t,min,subject}] completed focus sessions
+const activityLog = ActivityLog.create({ store, id: () => crypto.randomUUID(),
+  numbers: phrase => NLU.normalize(phrase).text, focusHistory: () => store.get('jarvis.sessions', []) });
 let studyPlans = store.get('jarvis.studyPlans', []);   // [{id,name,examDate,days:[{date,topic,kind,done}]}]
 const saveStudyPlans = () => { store.set('jarvis.studyPlans', studyPlans); renderDash(); };
 function logSession(min, subject) {
@@ -2321,6 +2324,75 @@ function logSession(min, subject) {
   if (sessions.length > 300) sessions = sessions.slice(-300);
   store.set('jarvis.sessions', sessions);
 }
+async function briefingSuggestion() {
+  const now = Date.now();
+  const activityEntries = () => ActivityLog.rows(store.get(ActivityLog.key, []), store.get('jarvis.sessions', []));
+  const selection = () => ActivityLog.pick({ now: Date.now(), deadlines, todos, paused: revisionTask?.paused(), entries: activityEntries() });
+  const next = selection();
+  if (!next) return {};
+  const { minute } = ActivityLog;
+  const yesterday = ActivityLog.report(activityEntries(), 'yesterday', next.subject, now);
+  const logged = yesterday.reduce((total, row) => total + row.min, 0);
+  const detail = [next.reason];
+  if (next.deadline) detail.push('Due ' + new Date(next.deadline.due).toLocaleString() + '.');
+  if (logged) detail.push('You logged ' + logged + ' minutes on related work yesterday.');
+  const today = new Date(now), tomorrow = new Date(now);
+  tomorrow.setHours(24, 0, 0, 0);
+  const cutoff = next.deadline?.due > now ? Math.min(+tomorrow, next.deadline.due) : +tomorrow;
+  const busyPeriods = classes.filter(row => Number(row.day) === today.getDay()).map(row => {
+    const start = new Date(now).setHours(row.h, row.m, 0, 0);
+    return { start, end: start + (Number(row.durationMin) || 60) * minute };
+  });
+  if (focus?.end > now) busyPeriods.push({ start: now, end: focus.end });
+  const calendarStatus = await getJSON('/calendar/status');
+  let coverage = calendarStatus?.configured === false ? 'local timetable' : '';
+  if (calendarStatus?.configured) {
+    const calendar = await getJSON('/calendar/events?availability=1&from=' + now + '&to=' + +tomorrow);
+    if (!calendar?.incomplete && !calendar?.error && Array.isArray(calendar?.events)) {
+      coverage = 'local timetable and connected calendar';
+      busyPeriods.push(...calendar.events);
+    }
+  }
+  const startHour = Number(settings.studyDayStart ?? 8), endHour = Number(settings.studyDayEnd ?? 22);
+  const minutes = clamp(Math.round(Number(settings.focusMin) || 25), 5, 180);
+  const slot = coverage && startHour < endHour && AssistantTools.slots({
+    from: now, to: cutoff, minutes, busy: busyPeriods, startHour, endHour,
+  })[0];
+  if (slot) detail.push('A ' + minutes + '-minute block fits at ' + fmtTime(slot.start) + ' using the ' + coverage + '.');
+  else if (!coverage) detail.push('Calendar availability could not be checked.');
+  else detail.push('No ' + minutes + '-minute block fits before the cutoff in your study hours.');
+  const actions = [];
+  let running = false;
+  function action(label, run) {
+    actions.push({ label, fn: async () => {
+      if (running || busy || pendingApproval) { toast('Wait for the current command to finish.', true); return; }
+      if (store.get('jarvis.emergencyStopped', false)) { toast('Emergency stop is active.', true); return; }
+      const current = selection();
+      if (!current || current.kind !== next.kind || current.id !== next.id || current.title !== next.title) {
+        toast('This suggestion has changed. Ask for a fresh briefing.', true);
+        return;
+      }
+      running = true;
+      try { await run(); } finally { running = false; }
+    } });
+  }
+  if (next.kind === 'revision') action('Open paused revision task', () => handleUser('show revision task', 'text'));
+  // Offer immediate focus only when it fits around the timetable and an existing block.
+  if (slot && slot.start <= now + 5 * minute) action('Start ' + minutes + ' min focus', async () => {
+    if (focus?.end > Date.now() || Date.now() - now > 5 * minute) { toast('Ask for a fresh briefing before starting focus.', true); return; }
+    const p = { intent: 'FOCUS_START', original: 'Start a focus session', text: 'start a focus session', args: { minutes, subject: next.subject.slice(0, 100) }, confidence: 1 };
+    await deliver(await executeTool(p, p.original), p);
+  });
+  const reminderText = 'Work on ' + next.title;
+  action('Remind me in 30 min', async () => {
+    if (reminders.some(row => row.text === reminderText && !row.fired && row.at > Date.now())) { toast('A reminder is already set.'); return; }
+    const p = { intent: 'REMIND', original: 'Remind me in 30 minutes', text: 'remind me in 30 minutes', args: { when: 'in 30 minutes', text: reminderText }, confidence: 1 };
+    await deliver(await executeTool(p, p.original), p);
+  });
+  return { card: [['Suggested next step', next.title], ['Why', detail.join(' ')]], actions,
+    summary: 'Suggested next step: ' + next.title + '. ' + detail.join(' ') };
+}
+
 function bumpStat(key, n) {
   const d = todayKey();
   stats[d] = stats[d] || {};
@@ -2591,6 +2663,7 @@ async function smartAlerts() {
     else if (Thresholds.isBatteryLow(b.level, b.status)) alertOnce('battery', Thresholds.reAlertMinutes * 6e4, '🔋 Battery is at **' + b.level + '%** — plug in soon.');
   }
   // ---- Deadlines (existing, now uses Thresholds) ----
+  if (settings.initiative !== 'suggest') return;
   if (!serverScheduler) for (const d of deadlines) if (!d.done && d.due > now && d.due - now <= Thresholds.deadlineWindowH * 36e5) alertOnce('dl' + d.id, Infinity, '⏳ **' + d.title + '** is due at ' + fmtTime(d.due) + ' — about ' + Math.max(1, Math.round((d.due - now) / 36e5)) + 'h left.', ['Start a focus session', 'Block distractions']);
   // ---- Evening nudge (existing, now uses Thresholds) ----
   const h = new Date().getHours(), pend = todos.filter(t => !t.done).length;
@@ -2621,7 +2694,7 @@ function routineFromPattern(sug) {
 // strong enough to surface. If yes, offer it as a non-intrusive toast + chat message.
 setInterval(() => {
   if (busy || state === 'BOOT' || state === 'EXECUTING' || state === 'SPEAKING') return;
-  if (typeof Learn === 'undefined') return;
+  if (settings.initiative !== 'suggest' || typeof Learn === 'undefined') return;
   try {
     const s = Learn.suggest();
     if (!s) return;
@@ -3504,6 +3577,11 @@ async function handleUser(text, source, correctedTurn = false) {
     const desktop = !ctx.answerOnly && !ctx.pending && source !== 'phone' && await window.DesktopControl?.command(text);
     if (desktop) {
       await deliver({ ...desktop, noPersona: true, noLocalize: true }, { intent:'DESKTOP_CONTROL', confidence:1, text, original:text });
+      return;
+    }
+    const activity = !ctx.answerOnly && !ctx.pending && activityLog.command(text);
+    if (activity) {
+      await deliver({ ...activity, noPersona: true, noLocalize: true }, { intent: 'ACTIVITY_LOG', confidence: 1 });
       return;
     }
     const extra = await window.AssistantPage?.command(text);
@@ -5180,6 +5258,11 @@ async function updateHotkeyNote() {
 }
 $('#settingsBtn').addEventListener('click', updateHotkeyNote);
 bindSwitch('#alertsToggle', 'alerts', v => log('info', 'smart alerts ' + (v ? 'on' : 'off')));
+const initiativeSelect = $('#initiativeMode');
+if (initiativeSelect) {
+  initiativeSelect.value = settings.initiative || 'requested';
+  initiativeSelect.addEventListener('change', () => { settings.initiative = initiativeSelect.value; saveSettings(); });
+}
 if (settings.skillSuggest === undefined) { settings.skillSuggest = true; }
 bindSwitch('#skillSuggestToggle', 'skillSuggest');
 if (settings.speakWhileWriting === undefined) settings.speakWhileWriting = true;

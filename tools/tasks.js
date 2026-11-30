@@ -37,7 +37,7 @@ ToolHandlers.add('tasks', async function (p, raw, s, a) {
       Undo.push('started a ' + min + '-minute focus session', () => stopFocus(true) ? 'Focus session stopped.' : 'That focus session had already ended.');
       // "focus on DBMS for 25 minutes" → the session is logged under DBMS (shown per subject in Progress)
       const sm = p.original.match(/\b(?:on|for)\s+(?!\d|a\b|an\b|the\b|my\b|me\b)([A-Za-z][\w+#. -]{1,28}?)(?=\s+(?:for|session|timer|mode|\d)|[.,!?]?$)/i);
-      const subject = sm ? sm[1].trim().replace(/\s+/g, ' ') : '';
+      const subject = a.subject || (sm ? sm[1].trim().replace(/\s+/g, ' ') : '');
       if (subject && focus) { focus.subject = subject; saveFocus(); }
       toolStep('focus → ' + min + 'm' + (subject ? ' · ' + subject : ''));
       const top = todos.find(t => !t.done);

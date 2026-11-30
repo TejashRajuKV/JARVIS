@@ -57,6 +57,14 @@ function mergeState(key, serverValue, clientValue, base) {
       })
       .sort((a, b) => (Number(a.at) || 0) - (Number(b.at) || 0)).slice(-120);
   }
+  else if (key === 'jarvis.activityLog' && hasIds(clientValue)) {
+    const previous = hasIds(serverValue) ? serverValue : [];
+    const byId = new Map(previous.map(row => [row.id, row]));
+    merged = mergeIdList(previous, clientValue, Array.isArray(base) ? base : []).map(row => {
+      const saved = byId.get(row.id);
+      return saved && saved.updated > row.updated ? saved : row;
+    }).sort((a, b) => b.t - a.t).slice(0, 600);
+  }
   else if (LIST_KEYS.has(key)) merged = mergeIdList(serverValue, clientValue, base);
   else if (KEYED_KEYS.has(key)) merged = mergeKeyed(serverValue, clientValue, base);
   if (merged === null) return { value: clientValue, changed: false, merged: false };
