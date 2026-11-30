@@ -202,9 +202,29 @@ async function main() {
   const url = `http://127.0.0.1:${model.address().port}`;
   let app;
   try {
-    app = await startServer({ env: { JARVIS_MARKS: 'enabled' } });
-    assert.equal((await app.get('/api/marks/profiles')).json.enabled, false, 'partial catalog keeps the production gate closed');
-    assert.equal((await app.get('/api/health')).json.marksEnabled, undefined);
+    app = await startServer({ env: { JARVIS_MARKS: 'enabled', OLLAMA_URL: url,
+      NODE_OPTIONS: '--require "' + path.join(__dirname, 'lib', 'marks-search-fixture.js').split(path.sep).join('/') + '"' } });
+    const released = (await app.get('/api/marks/profiles')).json;
+    assert.equal(released.enabled, true);
+    assert.equal(released.profiles.find(p => p.id === 'mark-1').available, false);
+    const standard = text => app.post('/api/marks/run', { id: randomUUID(), profileId: 'standard', text });
+    await app.post('/api/state', { set: { 'jarvis.settings': { online: true, llm: true, model: 'fixture' } } });
+    assert.match((await standard('what time is it?')).json.result.text, /^It is /);
+    assert.match((await standard('calculate 9 * 7')).json.result.text, /= 63$/);
+    assert.match((await standard('open notepad')).json.result.text, /Isolated test launch: notepad/i);
+    assert.equal((await standard('search the web for local plants')).json.result.sources[0].url, 'https://example.org/plants');
+    assert.equal((await standard('Why are leaves green?')).json.result.text, 'Local fixture reply.');
+    assert.equal((await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-1', text: 'open notepad' })).status, 400);
+    assert.equal(released.profiles.find(p => p.id === 'mark-17').available, true);
+    fs.writeFileSync(path.join(app.sandbox, 'release.txt'), 'fixture');
+    const exact = await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-17', text: 'find file "release.txt"' });
+    assert.match(exact.json.result.text, /release\.txt\n7 bytes$/);
+    assert.equal((await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-17', text: 'windows' })).status, 400);
+    for (const text of ['calculate 2 + 3 * 4', 'what time is it?', 'what is the date today?']) {
+      const reply = await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-22', text });
+      assert.equal(reply.status, 200, text + ': ' + JSON.stringify(reply.json));
+      assert.match(reply.json.result.text, text.startsWith('calculate') ? /= 14$/ : text.includes('time') ? /^It is / : /^Today is /);
+    }
     await app.stop();
     app = undefined;
 
@@ -212,6 +232,9 @@ async function main() {
     const post = (profileId, text, extra) => app.post('/api/marks/run', { id: randomUUID(), profileId, text, ...extra });
     const catalog = await app.get('/api/marks/profiles');
     assert.equal(catalog.json.enabled, true);
+    assert.match(catalog.json.profiles.find(p => p.id === 'mark-5').prerequisites.answer, /installed/);
+    assert.match(catalog.json.profiles.find(p => p.id === 'mark-3').unavailableReason, /Windows desktop/);
+    observed.length = 0; // Catalog readiness reads model metadata without sending a prompt.
     assert.equal(catalog.json.preview, true);
     assert.equal(catalog.json.profiles.find(row => row.id === 'mark-85').available, true);
     assert.equal((await app.get('/api/health')).json.marksEnabled, true);

@@ -1,6 +1,6 @@
 # JARVIS Marks developer preview
 
-Marks uses the existing JARVIS server at `http://localhost:3002`. The normal dashboard hides the Marks button by default. Each profile is defined in `marks-profiles.json`. Every profile currently has preview status, so the production release gate stays closed.
+Marks uses the existing JARVIS server at `http://localhost:3002`. The normal dashboard hides the Marks button by default. Each profile is defined in `marks-profiles.json`. Set `JARVIS_MARKS=enabled` to enable Standard, Mark 17 exact-file checks, and Mark 22. Remaining profiles and Mark 17 desktop controls require preview mode. Each profile lists its setup requirements.
 
 ## Local preview
 
@@ -42,4 +42,4 @@ Paired Android devices must be granted **Marks task status and shared reports** 
 
 ## Release checks
 
-Run `npm test` with JARVIS’s isolated test setup. Run `tests/marks.test.js` with `JARVIS_MARKS_STRESS=1` for the 10,000-file rename and restore fixture. Before promoting the profiles from preview, verify the Windows shortcut, tray, microphone, desktop actions, and battery behavior on the laptop. Verify the actual local Ollama privacy configuration, Google and Microsoft sign-in and watches, and Android TLS pairing with permission grant and revocation. Keep the release gate closed until these checks and the full compatibility suite pass.
+Run `npm test` with JARVIS’s isolated test setup. Run `tests/marks.test.js` with `JARVIS_MARKS_STRESS=1` for the 10,000-file rename and restore fixture. Before promoting a profile from preview, verify its advertised actions through its workspace and run the isolated compatibility suite. Where a profile depends on Windows controls, the microphone, Ollama, connected accounts, or Android, verify those prerequisites on the laptop as well.

@@ -7,11 +7,11 @@ const https = require('node:https');
 const { randomUUID } = require('node:crypto');
 
 const tools = new Set([
-  'clock', 'calculator', 'open_app', 'web_search', 'answer', 'desktop_plan', 'power_control', 'precision_action',
+  'exact_file', 'clock', 'calculator', 'open_app', 'web_search', 'answer', 'desktop_plan', 'power_control', 'precision_action',
   'batch', 'research', 'toolbox', 'helper_jobs', 'reviewed_cleanup', 'mission', 'tutor', 'tool_draft', 'endgame',
   'watch', 'diagnostics',
 ]);
-const releasedTools = new Set(['clock', 'calculator', 'open_app', 'web_search', 'answer', 'research', 'tutor', 'diagnostics', 'helper_jobs', 'mission', 'precision_action', 'power_control', 'desktop_plan', 'batch', 'reviewed_cleanup', 'toolbox', 'watch', 'tool_draft', 'endgame']);
+const releasedTools = new Set(['exact_file', 'clock', 'calculator', 'open_app', 'web_search', 'answer', 'research', 'tutor', 'diagnostics', 'helper_jobs', 'mission', 'precision_action', 'power_control', 'desktop_plan', 'batch', 'reviewed_cleanup', 'toolbox', 'watch', 'tool_draft', 'endgame']);
 const jobTools = new Set(['helper_jobs', 'mission']);
 const requiredProfiles = ['standard', ...[1, 2, 3, 5, 6, 7, 17, 22, 33, 38, 39, 40, 42, 44, 46, 47, 50, 85].map(mark => `mark-${mark}`),
   'house-party', 'friday', 'sentry', 'damage-report'];
@@ -84,7 +84,7 @@ function directRequest(url, options) {
 }
 
 function localAnswer({ url, model, maxBytes = Infinity, fetchImpl = directRequest }) {
-  return async (messages, signal) => {
+  async function checkedModel(signal) {
     const origin = localEndpoint(url);
     if (!/^[\w.-]+(?::[\w.-]+)?$/.test(model) || /cloud/i.test(model)) throw new Error('Select an installed local model for Marks.');
     async function request(route, body) {
@@ -104,9 +104,17 @@ function localAnswer({ url, model, maxBytes = Infinity, fetchImpl = directReques
     const details = await request('/api/show', { model: name });
     if (!details.model_info || !details.details?.format || details.remote_model || details.remote_host || details.details.remote_model || details.details.remote_host ||
         /^\s*FROM\s+.*(?:https?:\/\/|:cloud\b)/im.test(details.modelfile || '')) throw new Error('Could not confirm a local model.');
+    return { name, request };
+  }
+  const answer = async (messages, signal) => {
+    const { name, request } = await checkedModel(signal);
     const result = await request('/api/chat', { model: name, messages, stream: false, options: { num_predict: 1200 } });
     return typeof result.message?.content === 'string' ? result.message.content.trim() : '';
   };
+  answer.check = signal => checkedModel(signal).then(() => null).catch(error =>
+    /^(?:Select an installed|The configured model|Could not confirm a local|Set Marks Ollama)/.test(error.message)
+      ? error.message : 'Start the configured local Ollama service.');
+  return answer;
 }
 
 function historyStore(file) {
@@ -136,6 +144,7 @@ function selectTool(profile, text, nlu) {
   if (profile.tools.includes('diagnostics')) return { tool: 'diagnostics' };
   if (profile.tools.includes('research')) return { tool: 'research' };
   if (profile.tools.includes('tutor')) return { tool: 'tutor' };
+  if (profile.tools.includes('exact_file') && /^find file /i.test(text)) return { tool: 'exact_file' };
   if (profile.tools.includes('precision_action')) return { tool: 'precision_action' };
   if (profile.tools.includes('desktop_plan')) return { tool: 'desktop_plan' };
   if (profile.tools.includes('power_control')) return { tool: 'power_control' };
@@ -160,39 +169,59 @@ function selectTool(profile, text, nlu) {
 }
 
 function register(app, { control, registry, adapters, file, mode, profilesFile, createJobs, createPrecision, createBatch, createConnected, createLibrary,
-  disablePower, wakeReady = () => false, hasAccess = () => false }) {
+  checkSetup = async () => ({}), disablePower, wakeReady = () => false, hasAccess = () => false }) {
   let profiles;
   try { profiles = loadProfiles(profilesFile); }
   catch { console.warn('[Marks] Profile validation failed. The workspace is disabled.'); }
   const preview = mode === 'preview';
-  let enabled = !!profiles && (preview || (mode === 'enabled' && [...profiles.values()].every(profile => profile.status === 'verified')));
+  let enabled = !!profiles && (preview || (mode === 'enabled' && [...profiles.values()].some(profile => profile.status === 'verified')));
+  if (preview && profiles?.has('mark-17')) {
+    const profile = profiles.get('mark-17');
+    profiles.set(profile.id, { ...profile, tools: [...profile.tools, 'precision_action'],
+      description: profile.description + ' In preview, enter “windows” to review desktop actions.' });
+  }
   const active = new Map();
   const history = historyStore(file);
   const available = profile => !!profile && (profile.status === 'verified' || (preview && profile.status === 'preview'));
+  const supports = (...tools) => enabled && [...profiles.values()].some(profile =>
+    available(profile) && profile.tools.some(tool => tools.includes(tool)));
   let jobs, precision, batch, connected, library;
-  if (enabled && createLibrary) {
+  if (supports('endgame', 'tool_draft') && createLibrary) {
     try { library = createLibrary(); }
     catch { console.warn('[Marks] The local library could not initialize.'); }
   }
-  if (enabled && createConnected) {
+  if (supports('watch', 'toolbox') && createConnected) {
     try { connected = createConnected(); }
     catch { console.warn('[Marks] Connected tools could not initialize.'); }
   }
-  if (enabled && createBatch) {
+  if (supports('batch', 'reviewed_cleanup') && createBatch) {
     try { batch = createBatch(); }
     catch { console.warn('[Marks] Batch controls could not initialize.'); }
   }
-  if (enabled && createPrecision) {
+  if (supports('exact_file', 'precision_action', 'desktop_plan') && createPrecision) {
     try { precision = createPrecision(); }
     catch { console.warn('[Marks] Precision controls could not initialize.'); }
   }
-  if (enabled && createJobs) {
+  if (supports(...jobTools) && createJobs) {
     try {
       // Queue timers may already be scheduled if opening the other lane fails.
       jobs = createJobs(id => !!jobs && enabled && available(profiles.get(id)) && profiles.get(id).execution === 'background');
     } catch { console.warn('[Marks] Could not open background checkpoints. Background profiles are unavailable.'); }
   }
-  if (enabled && !preview && (!jobs || !precision || !batch || !connected || !library)) enabled = false;
+  function missing(profile) {
+    if (!profile) return 'Unknown Marks profile.';
+    if (profile.status === 'planned') return 'This profile is still in development.';
+    if (!available(profile)) return 'This profile requires developer preview.';
+    if (profile.execution === 'background' && !jobs) return 'Background jobs are unavailable.';
+    const dependencies = [
+      [['exact_file', 'precision_action', 'desktop_plan'], precision, 'Desktop precision controls'],
+      [['batch', 'reviewed_cleanup'], batch, 'Batch controls'],
+      [['toolbox', 'watch'], connected, 'Connected tools'],
+      [['tool_draft', 'endgame'], library, 'Local library']
+    ];
+    const absent = dependencies.find(([tools, service]) => !service && tools.some(tool => profile.tools.includes(tool)));
+    return absent ? absent[2] + ' unavailable.' : null;
+  }
   let voice = null;
   const disarm = () => {
     if (!voice) return;
@@ -208,14 +237,17 @@ function register(app, { control, registry, adapters, file, mode, profilesFile, 
     if (req.get('Sec-Fetch-Site') !== 'same-origin') return res.status(403).json({ error: 'Open Marks from JARVIS on this laptop.' });
     next();
   });
-  app.get('/api/marks/profiles', (_req, res) => res.json({ enabled, preview: enabled && preview,
-    profiles: enabled ? [...profiles.values()].map(profile => ({ ...profile,
-      available: available(profile) && (profile.execution !== 'background' || !!jobs) &&
-        (!profile.tools.some(tool => ['precision_action', 'desktop_plan'].includes(tool)) || !!precision) &&
-        (!profile.tools.some(tool => ['batch', 'reviewed_cleanup'].includes(tool)) || !!batch) &&
-        (!profile.tools.some(tool => ['toolbox', 'watch'].includes(tool)) || !!connected) &&
-        (!profile.tools.some(tool => ['tool_draft', 'endgame'].includes(tool)) || !!library) })) : [],
-  }));
+  app.get('/api/marks/profiles', async (_req, res) => {
+    const checks = {};
+    const rows = enabled ? await Promise.all([...profiles.values()].map(async profile => {
+      const unavailableReason = missing(profile);
+      const prerequisites = unavailableReason ? {} : await checkSetup(profile, checks);
+      const fullyBlocked = profile.tools.every(tool => prerequisites[tool]);
+      return { ...profile, available: !unavailableReason && !fullyBlocked,
+        unavailableReason: unavailableReason || (fullyBlocked ? Object.values(prerequisites)[0] : null), prerequisites };
+    })) : [];
+    res.json({ enabled, preview: enabled && preview, profiles: rows });
+  });
   app.use('/api/marks', (_req, res, next) => {
     if (!enabled) return res.status(404).json({ error: 'Marks is disabled.' });
     next();
@@ -342,13 +374,14 @@ function register(app, { control, registry, adapters, file, mode, profilesFile, 
   app.post('/api/marks/run', async (req, res) => {
     const { id, profileId, text, context } = req.body || {};
     let profile = profiles.get(profileId);
-    if (!profile || !available(profile)) return res.status(400).json({ error: 'Select an available Mark.' });
+    if (missing(profile)) return res.status(400).json({ error: missing(profile) });
     let prompt = typeof text === 'string' ? text.trim() : '';
     if (profile.id === 'mark-85') {
       const select = /^use ([a-z0-9-]+)\s+(.+)$/is.exec(prompt);
       if (select) {
         const delegated = profiles.get(select[1].toLowerCase());
         if (!delegated || ['mark-85', 'mark-33'].includes(delegated.id) || !available(delegated)) return res.status(400).json({ error: 'Choose an available profile ID. Open Mark 33 directly for a private session.' });
+        if (missing(delegated)) return res.status(400).json({ error: missing(delegated) });
         profile = delegated;
         prompt = select[2];
       }
@@ -372,7 +405,7 @@ function register(app, { control, registry, adapters, file, mode, profilesFile, 
     try {
       const { tool, args, intent } = selectTool(profile, prompt, adapters.nlu);
       if (!profile.tools.includes(tool)) return res.status(400).json({ error: profile.id === 'mark-22'
-        ? 'Hotrod supports time, date, and arithmetic.' : 'This command is outside the selected Mark’s tools.' });
+        ? 'Hotrod supports time, date, and arithmetic.' : 'This command is outside the selected Markâ€™s tools.' });
       let input = { text: prompt, intent, profile, signal, context: context || [] };
       if (args) {
         const checked = registry.validateStep({ tool, args }, 0);
@@ -388,7 +421,7 @@ function register(app, { control, registry, adapters, file, mode, profilesFile, 
         if (!jobs) return res.status(503).json({ error: 'Marks background work is unavailable.' });
         try { result = { text: 'Review this plan before starting background work.', review: { kind: 'jobs', ...await jobs.prepare(profile, prompt, signal) } }; }
         catch (error) { if (signal.aborted) throw error; return res.status(400).json({ error: error.message }); }
-      } else if (tool === 'precision_action' || tool === 'desktop_plan') {
+      } else if (tool === 'exact_file' || tool === 'precision_action' || tool === 'desktop_plan') {
         if (!precision) return res.status(503).json({ error: 'Precision mode is unavailable.' });
         try { result = await (tool === 'desktop_plan' ? precision.preparePlan(input) : precision.prepare(input)); }
         catch (error) { if (signal.aborted) throw error; return res.status(409).json({ error: error.message }); }
@@ -415,8 +448,9 @@ function register(app, { control, registry, adapters, file, mode, profilesFile, 
         } catch { /* Return the actual action outcome even when history storage fails. */ }
       }
       res.json({ result, historySaved, historyExpected: profile.history === 'local' && !result.review && !result.ephemeral });
-    } catch {
+    } catch (error) {
       if (!res.destroyed) res.status(signal.aborted ? 409 : 502).json({ error: signal.aborted ? 'The request expired or was cancelled.' :
+        profile.model === 'local' && /^(?:Select an installed|The configured model|Could not confirm a local|Local Ollama is unavailable|Set Marks Ollama)/.test(error.message) ? error.message :
         profile.model === 'local' ? 'The local model could not answer. Check the Marks Ollama endpoint and the model configured for this profile.' : 'The Marks tool could not complete the request.' });
     } finally {
       active.delete(id);

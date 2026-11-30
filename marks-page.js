@@ -67,7 +67,7 @@
     const profile = profiles.get(select.value);
     disarmVoice();
     voiceButton.hidden = profile.id !== 'mark-2';
-    get('description').textContent = profile.description;
+    get('description').textContent = [profile.description, ...new Set(Object.values(profile.prerequisites || {}))].join(' ');
     get('history').hidden = profile.history === 'none';
     get('jobs-button').hidden = profile.execution !== 'background' && profile.id !== 'mark-85';
     get('accounts').hidden = !['mark-40', 'sentry', 'mark-85'].includes(profile.id);
@@ -397,7 +397,7 @@
           option.value = profile.id;
           select.append(option);
         }
-        get('catalog').append(element('li', `${profile.name} — ${profile.available ? 'Available' : 'In development'}`));
+        get('catalog').append(element('li', `${profile.name} — ${profile.available ? 'Available' : profile.unavailableReason || 'In development'}`));
       }
       const entry = new URL(location.href);
       const requested = entry.searchParams.get('profile');
@@ -407,9 +407,11 @@
       if (tray || compact || account?.startsWith('account-')) history.replaceState(null, '', entry.pathname);
       if (compact) document.body.classList.add('compact');
       select.value = compact ? 'mark-7' : profiles.get(requested)?.available ? requested : tray && profiles.get('mark-5')?.available ? 'mark-5' :
-        account?.startsWith('account-') && profiles.get('mark-40')?.available ? 'mark-40' : 'standard';
+        account?.startsWith('account-') && profiles.get('mark-40')?.available ? 'mark-40' : profiles.get('standard')?.available ? 'standard' : select.options[0]?.value || '';
       if (requested !== null) history.replaceState(null, '', entry.pathname);
       renderProfile();
+      if (requested && !profiles.get(requested)?.available)
+        status.textContent = profiles.get(requested)?.unavailableReason || 'The requested profile is unavailable.';
       if (account === 'account-connected') status.textContent = 'Read-only account connected.';
       else if (account === 'account-failed') status.textContent = 'Account authorization did not complete.';
       get('availability').hidden = true;

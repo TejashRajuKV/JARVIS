@@ -2775,12 +2775,13 @@ async function completeMarksPlan(system, text, signal) {
   return llm.complete({ model: settings.model || DEFAULT_MODEL, system, signal, priority: 2, maxTokens: 1800,
     messages: [{ role: 'user', content: text }] });
 }
+const privateMarksAnswer = marks.localAnswer({ url: process.env.JARVIS_MARKS_OLLAMA_URL || OLLAMA,
+  model: process.env.JARVIS_MARKS_LOCAL_MODEL || DEFAULT_MODEL });
+const portableMarksAnswer = marks.localAnswer({ url: process.env.JARVIS_MARKS_OLLAMA_URL || OLLAMA,
+  model: process.env.JARVIS_MARKS_PORTABLE_MODEL || '', maxBytes: 2 * 1024 ** 3 });
 const marksAdapters = require('./marks-tools')({
     nlu: agentTools.NLU, calculate: agentTools.NLU.tryCalc, llm, defaultModel: DEFAULT_MODEL,
-    localAnswer: marks.localAnswer({ url: process.env.JARVIS_MARKS_OLLAMA_URL || OLLAMA,
-      model: process.env.JARVIS_MARKS_LOCAL_MODEL || DEFAULT_MODEL }),
-    portableAnswer: marks.localAnswer({ url: process.env.JARVIS_MARKS_OLLAMA_URL || OLLAMA,
-      model: process.env.JARVIS_MARKS_PORTABLE_MODEL || '', maxBytes: 2 * 1024 ** 3 }),
+    localAnswer: privateMarksAnswer, portableAnswer: portableMarksAnswer,
     launchApp: process.env.JARVIS_TEST ? app => ({ message: `Isolated test launch: ${app}` }) : launchApplication,
     search: webSearch, readPage: pageText,
     getSettings: getMarksSettings,
@@ -2805,6 +2806,39 @@ const marksWorkspace = marks.register(app, {
   control: taskControl,
   registry: agentTools,
   wakeReady: () => nativeWake.status().listening,
+  async checkSetup(profile, checks) {
+    const needs = {};
+    if (profile.model === 'local') {
+      const model = profile.id === 'mark-5' ? portableMarksAnswer : privateMarksAnswer;
+      const reason = await model.check(AbortSignal.timeout(1800));
+      if (reason) needs.answer = reason;
+    }
+    const modelTools = profile.tools.filter(tool => ['answer', 'research', 'tutor'].includes(tool));
+    if (profile.model === 'default' && modelTools.length) {
+      const settings = getMarksSettings();
+      const model = settings.model || DEFAULT_MODEL;
+      let reason;
+      if (settings.llm === false) reason = 'Enable AI answers in Settings.';
+      else if (llm.isCloud(model)) {
+        try { llm.resolve(model); } catch { reason = 'Choose a configured AI provider in Settings.'; }
+      } else {
+        checks.tags ||= fetch(OLLAMA + '/api/tags', { signal: AbortSignal.timeout(1800) })
+          .then(async res => res.ok ? (await res.json()).models : null).catch(() => null);
+        const tags = await checks.tags;
+        if (!Array.isArray(tags)) reason = 'Start the configured Ollama service for AI answers.';
+        else if (!tags.some(row => row.name === model || row.name === model + ':latest'))
+          reason = 'Install the selected Ollama model or choose an installed model in Settings.';
+      }
+      if (reason) for (const tool of modelTools) needs[tool] = reason;
+    }
+    if (profile.tools.includes('web_search') && !getMarksSettings().online)
+      needs.web_search = 'Enable Online tools in Settings for web search.';
+    for (const tool of ['precision_action', 'desktop_plan']) {
+      if (profile.tools.includes(tool) && (!IS_WIN || process.env.JARVIS_TEST))
+        needs[tool] = 'Connect an interactive Windows desktop for accessibility actions.';
+    }
+    return needs;
+  },
   hasAccess: appLock.hasAccess,
   disablePower: marksPower.disable,
   adapters: marksAdapters,
