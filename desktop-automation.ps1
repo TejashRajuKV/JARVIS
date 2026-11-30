@@ -28,7 +28,8 @@ public static class JarvisDesktopWindow {
     @{ windows = @($rows) } | ConvertTo-Json -Depth 6 -Compress
     exit
   }
-  if ($request.operation -eq 'read') {
+  $readForeground = $request.operation -eq 'read' -and !$request.window
+  if ($readForeground) {
     $foreground = [JarvisDesktopWindow]::GetForegroundWindow()
     $current = $AE::FromHandle($foreground).Current
     $request | Add-Member -NotePropertyName window -NotePropertyValue @{ handle = [string]$foreground; pid = $current.ProcessId; title = $current.Name }
@@ -68,10 +69,23 @@ public static class JarvisDesktopWindow {
       if($canToggle){$togglePattern=$element.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)}
       if($canExpand){$expandPattern=$element.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)}
       if($canScroll){$scrollPattern=$element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)}
-      if (!$info.IsOffscreen -and ($info.Name -or $canInvoke -or $canValue -or $canSelect -or $canToggle -or $canExpand -or $canScroll)) {
+      $canReadText = $request.operation -eq 'read' -and $patterns -contains [System.Windows.Automation.TextPattern]::Pattern
+      if (!$info.IsOffscreen -and ($canReadText -or $info.Name -or $canInvoke -or $canValue -or $canSelect -or $canToggle -or $canExpand -or $canScroll)) {
         $item = @{ runtimeId = $runtime; name = $info.Name; type = $info.ControlType.ProgrammaticName; automationId = $info.AutomationId
           enabled = $info.IsEnabled; offscreen = $info.IsOffscreen; password = $info.IsPassword; invoke = $canInvoke
           writable = ($canValue -and !$valuePattern.Current.IsReadOnly); select=$canSelect; toggle=$canToggle; expand=$canExpand; scroll=$canScroll }
+        if ($request.operation -eq 'read' -and $node.depth -gt 0) {
+          if ($canReadText) {
+            try {
+              $pattern = $element.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern)
+              $item.text = ($pattern.GetVisibleRanges() | Select-Object -First 8 | ForEach-Object { $_.GetText(2000) }) -join [Environment]::NewLine
+            } catch {}
+          }
+          if (!$item.text -and $canValue -and $info.ControlType.ProgrammaticName -eq 'ControlType.Edit') {
+            $value = [string]$valuePattern.Current.Value
+            $item.text = $value.Substring(0, [Math]::Min(2000, $value.Length))
+          }
+        }
         $controls += $item
         if ($request.operation -eq 'act' -and $runtime -ceq $request.target.runtimeId) {
           if ($info.Name -cne $request.target.name -or $info.AutomationId -cne $request.target.automationId -or
@@ -95,7 +109,7 @@ public static class JarvisDesktopWindow {
     } catch [System.Windows.Automation.ElementNotAvailableException] {}
   }
   if ($request.operation -in @('inspect', 'read')) {
-    if ($request.operation -eq 'read' -and [JarvisDesktopWindow]::GetForegroundWindow() -ne [IntPtr][long]$request.window.handle) {
+    if ($readForeground -and [JarvisDesktopWindow]::GetForegroundWindow() -ne [IntPtr][long]$request.window.handle) {
       throw 'The foreground window changed while reading.'
     }
     @{ controls = @($controls); title = $request.window.title; truncated = ($limited -or $queue.Count -gt 0) } | ConvertTo-Json -Depth 6 -Compress

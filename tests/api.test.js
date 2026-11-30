@@ -1152,6 +1152,14 @@ const hit = new Set();
         (await post('/api/browser/open', {url:'https://example.com'})).status === 400 &&
         (await post('/api/browser/inspect', {})).status === 400 &&
         (await post('/api/browser/action', {})).status === 400);
+      check('Browser', 'form writes and drafts reject requests without a form inspection',
+        (await post('/api/browser/tab-form-draft', {})).status === 400 &&
+        (await post('/api/browser/form-draft', {})).status === 400 &&
+        (await post('/api/browser/form-auto-fill', {})).status === 400 &&
+        (await post('/api/browser/form-fill', {})).status === 400 &&
+        (await post('/api/browser/form-submit', {})).status === 400);
+      check('Desktop', 'reading Windows is disabled in the isolated install',
+        (await post('/api/desktop/read', {windowId:'unknown'})).status === 501);
       check('Browser', 'closing an unused session is safe', (await post('/api/browser/close', {})).json.success === true);
       check('Desktop', 'extended native permissions remain disabled in the isolated install',
         (await get('/api/desktop/extended')).json.enabled === false &&

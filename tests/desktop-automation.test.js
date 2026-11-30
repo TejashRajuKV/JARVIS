@@ -67,6 +67,11 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       path.join(__dirname,'fixtures','desktop-window.ps1')], {
       windowsHide:true,stdio:['ignore','pipe','pipe'],env:{...process.env,JARVIS_FIXTURE_TITLE:title},
     });
+    const otherTitle = 'JARVIS other fixture ' + randomUUID();
+    const other = spawn('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',
+      path.join(__dirname,'fixtures','desktop-window.ps1')], {
+      windowsHide:true,stdio:'ignore',env:{...process.env,JARVIS_FIXTURE_TITLE:otherTitle},
+    });
     let diagnostics = '';
     child.stdout.on('data', data => { diagnostics += data; });
     child.stderr.on('data', data => { diagnostics += data; });
@@ -104,6 +109,14 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
       check('Windows UIA', 'invokes the fixture button and observes the resulting label',
         clicked.status === 200 && !clicked.body.verified &&
         final.controls.some(item => item.name === 'Applied: Meet at 5 PM, room 12.'), {clicked,controls:final.controls});
+      const decoy = (await native.list()).windows.find(window => window.title === otherTitle);
+      if (!decoy) throw Error('Second native fixture did not appear.');
+      const read = await native.read(fixture.id);
+      const untouched = await native.read(decoy.id);
+      check('Windows UIA', 'reads the selected window text without reading the other Apply window',
+        read.title === title && read.text.includes('Meet at 5 PM, room 12.') &&
+        !read.text.includes('hidden-private-fixture') && untouched.title === otherTitle &&
+        untouched.text.includes('Waiting') && !untouched.text.includes('Meet at 5 PM'), { read, untouched });
       check('Windows UIA', 'a stale control identity cannot be used to act',
         await windowsAdapter({operation:'act',window:{handle:'0',pid:0,title:'missing'},target:{},action:'click'})
           .then(() => false, () => true));
@@ -118,6 +131,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         check('Windows UIA','extended '+action+' cannot replay',(await native.act({...input,approved:true,approvalToken:offer.body.approvalToken})).status===409);
       }
     } finally {
+      if (other.exitCode === null) other.kill();
       if (child.exitCode === null) {
         child.kill();
         await Promise.race([new Promise(resolve => child.once('exit',resolve)),wait(2000)]);

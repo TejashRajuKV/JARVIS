@@ -42,6 +42,16 @@ function createController({ adapter = windowsAdapter, now = Date.now, ttl = 1200
     }
     return { windows: rows };
   }
+  async function read(windowId) {
+    control?.assertRunning();
+    purge();
+    const window = windows.get(windowId);
+    if (!window) throw new Error('Refresh the window list and select the application again.');
+    const result = await require('./screen-perception').readAccessible({ source: 'window', window, adapter });
+    if (!result) throw new Error('Windows did not expose readable text for this window. Restore it and try again.');
+    control?.assertRunning();
+    return result;
+  }
   async function inspect(windowId) {
     purge();
     const window = windows.get(windowId);
@@ -110,7 +120,7 @@ function createController({ adapter = windowsAdapter, now = Date.now, ttl = 1200
         note: action === 'fill' && result.verified ? 'The field reports the requested value.' : 'The application accepted the action. Inspect the window to check its result.' } };
     } catch (error) { return { status: 409, body: { error: error.message } }; }
   }
-  return { list, inspect, act };
+  return { list, read, inspect, act };
 }
 
 function register(app, { enabled = process.platform === 'win32' && !process.env.JARVIS_TEST, control, getConfig=()=>({}), saveConfig=()=>{}, controller = createController({ control,allowExtended:()=>getConfig().desktopExtended===true }) } = {}) {
@@ -132,6 +142,11 @@ function register(app, { enabled = process.platform === 'win32' && !process.env.
     if(typeof req.body.enabled!=='boolean')return res.status(400).json({error:'Use a boolean enabled value.'});
     if(req.body.enabled&&(req.body.approved!==true||!configurationApprovals.consume(req.body.approvalToken,'enable-extended')))return res.status(409).json({needsApproval:true,approvalKind:'desktop',approvalToken:configurationApprovals.issue('enable-extended'),action:'Enable additional Windows accessibility actions',paths:['Selection','Toggle on/off','Expand/collapse','Scroll','Each action still requires a one-time approval']});
     getConfig().desktopExtended=req.body.enabled;saveConfig();res.json({success:true,enabled:req.body.enabled});
+  });
+  app.post('/api/desktop/read', async (req, res) => {
+    if (!available(res)) return;
+    try { res.json(await controller.read(req.body?.windowId)); }
+    catch (error) { res.status(409).json({ error: error.message }); }
   });
   app.post('/api/desktop/inspect', async (req, res) => {
     if (!available(res)) return;

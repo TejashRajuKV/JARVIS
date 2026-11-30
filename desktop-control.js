@@ -87,18 +87,32 @@ window.DesktopControl = (() => {
     if (candidates.length !== 1) return { error:candidates.length ? 'Several controls have that name. Use the control number shown in Apps.' : 'No control has that exact name. Inspect the window again or use a listed control number.' };
     return { control:candidates[0] };
   }
-  async function inspectNamed(name) {
+  async function inspectNamed(name, read = false, apply) {
     const refreshed = await refresh();
     if (refreshed?.error) return {text:refreshed.error, error:refreshed.error};
     const wanted = name.toLowerCase();
     const candidates = windows.filter(item => item.title.toLowerCase() === wanted || item.app.toLowerCase() === wanted || item.title.toLowerCase().includes(wanted));
     openDailyPane('desktop');
-    if (candidates.length !== 1) return {text:candidates.length ? 'Several windows match. Choose one in Apps.' : 'No matching window. Choose an open application in Apps.', absent:true};
-    select.value = candidates[0].id;
-    const result = await inspect(candidates[0].id);
-    if (result.error) return {text:result.error,error:result.error};
-    return {text:status.textContent + '\n' + result.controls.map((item,i) =>
-      (i+1) + '. ' + (item.name || '(unnamed)') + ' · ' + item.type.replace(/^ControlType\./,'')).join('\n'),noTTS:true};
+    async function selectWindow(target) {
+      select.value = target.id;
+      if (read) {
+        if (!await askApproval('read text from', [target.title], 'desktop')) return {text:'Cancelled.'};
+        const result = await callTool('/desktop/read',{windowId:target.id});
+        if (result.error || result.cancelled) return {text:result.error || 'Cancelled.',noTTS:true};
+        return {text:'Read from **' + result.title + '**\n\n' + result.text.slice(0, 4000) +
+          (result.truncated || result.text.length > 4000 ? '\n…' : ''),noTTS:true};
+      }
+      const result = await inspect(target.id);
+      if (result.error) return {text:result.error,error:result.error};
+      if (apply) return apply();
+      return {text:status.textContent + '\n' + result.controls.map((item,i) =>
+        (i+1) + '. ' + (item.name || '(unnamed)') + ' · ' + item.type.replace(/^ControlType\./,'')).join('\n'),noTTS:true};
+    }
+    if (candidates.length === 1) return selectWindow(candidates[0]);
+    if (!candidates.length) return {text:'No matching window. Choose an open application in Apps.', absent:true};
+    return {text:'Several windows match. Choose the window you mean.', absent:true,
+      actions:candidates.map((target,index)=>({ label:(index + 1) + '. ' + target.title,
+        fn:async()=>jarvisSay(await selectWindow(target)) }))};
   }
   async function run(intent, args = {}) {
     if (intent === 'DESKTOP_WINDOWS') {
@@ -117,7 +131,7 @@ window.DesktopControl = (() => {
     return action(found.control, click ? 'click' : 'fill', args.value);
   }
   async function command(text) {
-    const input = text.replace(/^jarvis[, ]+/i, '').trim();
+    const input = text.replace(/^(?:hey )?jarvis[, ]+/i, '').trim().replace(/^(?:please|can you|could you) /i,'');
     if (/^inspect\s/i.test(input) && (NLU.classify(NLU.normalize(input, settings.wakeWord), ctx).intent === 'AGENT_INSPECT' ||
         /^inspect (?:that|my last (?:message|command))[.!?]?$/i.test(input))) return null;
     if (/^fill me in\b/i.test(input)) return null;
@@ -125,6 +139,10 @@ window.DesktopControl = (() => {
     if (/^(?:show|list|open) (?:my |the )?(?:app controls|desktop controls|open windows)[.!?]?$/i.test(input)) {
       return run('DESKTOP_WINDOWS');
     }
+    const reading = /^read (?:the )?(?:text (?:in|from) )?(?:the )?(.+?) window[.!?]?$/i.exec(input);
+    if (reading && !/^(?:my|the|this|active|current)$/i.test(reading[1])) return inspectNamed(reading[1], true);
+    const namedClick = /^click (?:the )?(.+?) in (?:the )?(.+?) window[.!?]?$/i.exec(input);
+    if (namedClick) return inspectNamed(namedClick[2], false, ()=>run('DESKTOP_CLICK',{control:namedClick[1]}));
     const window = /^inspect (?:the )?(.+?)(?: window)?[.!?]?$/i.exec(input);
     if (window) {
       return run('DESKTOP_INSPECT',{window:window[1]});
