@@ -132,6 +132,12 @@ Persona.setAddressSource(() => {
   return settings.persona === 'friday' && a === 'sir' ? 'boss' : a;
 });
 const saveSettings = () => store.set('jarvis.settings', settings);
+Object.assign(settings, {
+  emotionMode: settings.emotionMode === true,
+  emotionTone: settings.emotionTone || 'auto',
+  emotionPace: settings.emotionPace || 'steady',
+  emotionLanguage: settings.emotionLanguage || 'auto',
+});
 const fmRadio = FMRadio.create({
   settings,
   save: saveSettings,
@@ -1071,26 +1077,33 @@ function spokenVersion(t) {
   return s;
 }
 // Telugu / Kannada replies are spoken with Microsoft's neural voices (via the server), so they work in any browser.
-let ttsAudio = null;
+let ttsAudio = null, emotionPlayback = null;
+let emotionModeVersion = 0;
 function stopSpeaking() {
+  emotionPlayback?.abort();
   if (typeof speechQueue !== 'undefined') speechQueue.clear();   // sentences still waiting (speak-while-writing) go too
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (ttsAudio) { try { ttsAudio.pause(); } catch (e) {} ttsAudio = null; }
 }
 // The neural voice in two steps, so speak-while-writing can fetch the next sentence while the current one plays.
-async function neuralClip(clean, l, rate) {
+async function neuralClip(clean, l, rate, signal) {
   const r = await fetch(API + '/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({ text: clean, lang: l, gender: settings.persona === 'friday' ? 'female' : 'male', rate: rate == null ? settings.rate : rate }) });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'voice error');
   return URL.createObjectURL(await r.blob());
 }
-function playClip(url) {                 // does NOT call stopSpeaking(): the queue owns the order
-  return new Promise(res => {
+function playClip(url, rejectOnError = false) { // The queue owns playback order.
+  return new Promise((res, reject) => {
     const a = new Audio(url); ttsAudio = a;
     const pulse = setInterval(() => { speechPulse = .6 + Math.random() * .4; }, 160);
-    const done = () => { clearInterval(pulse); URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null; res(); };
-    a.onended = done; a.onerror = done; a.onpause = done;
-    a.play().catch(done);
+    const finish = error => {
+      clearInterval(pulse); URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null;
+      if (error && rejectOnError) reject(error); else res();
+    };
+    a.onended = a.onpause = () => finish();
+    a.onerror = () => finish(new Error('Audio could not be played.'));
+    a.play().catch(finish);
   });
 }
 async function speakNeural(clean, l, rate) {
@@ -1098,14 +1111,22 @@ async function speakNeural(clean, l, rate) {
   stopSpeaking();
   return playClip(url);
 }
-function speak(text) {
+function speak(text, context = {}) {
+  if (!settings.tts) return Promise.resolve();
+  const clean = spokenVersion(text);
+  if (!clean) return Promise.resolve();
+  const signal = context.signal || responseEmotionSignal;
+  const calm = settings.emotionalIntelligence !== false && signal && ['frustrated', 'sad', 'anxious', 'stressed', 'confused'].includes(signal.mood);
+  const rate = clamp((parseFloat(settings.rate) || 1) * (calm ? (signal.mood === 'confused' ? 0.94 : 0.90) : 1), .5, 2);
+  if (settings.emotionMode && !context.standardVoice) {
+    speechQueue.add(clean, { emotion: EmotionVoice.delivery(clean, settings, { ...context, signal }), rate });
+    return speechQueue.idle();
+  }
+  return speakStandard(clean, rate).then(() => { engine('tts', false); stateMsg.classList.remove('caption'); });
+}
+function speakStandard(clean, effectiveRate, queuedSignal) {
   return new Promise(res => {
-    const signal = responseEmotionSignal;
-    const calm = settings.emotionalIntelligence !== false && signal && ['frustrated', 'sad', 'anxious', 'stressed', 'confused'].includes(signal.mood);
-    const effectiveRate = clamp((parseFloat(settings.rate) || 1) * (calm ? (signal.mood === 'confused' ? 0.94 : 0.90) : 1), .5, 2);
-    if (!settings.tts) return res();
-    const clean = spokenVersion(text);
-    if (!clean) return res();
+    if (queuedSignal?.aborted) return res();
     const lang = Lang.detect(clean);
     // FRIDAY's English also uses the neural voice (en-IN Neerja) unless a specific browser voice was picked.
     const fridayNeural = lang === 'en' && settings.persona === 'friday' && !settings.voice;
@@ -1114,11 +1135,17 @@ function speak(text) {
       lastSpoken = { text: clean, at: Date.now() };
       stateMsg.textContent = first; stateMsg.classList.add('caption'); markLang(stateMsg, first);
       engine('tts', true);
-      speakNeural(clean, lang, effectiveRate).then(res, e => { log('warn', 'neural voice unavailable: ' + e.message); speakBrowser(clean, res, effectiveRate); });
+      const clip = queuedSignal
+        ? neuralClip(clean, lang, effectiveRate, queuedSignal).then(url => queuedSignal.aborted ? URL.revokeObjectURL(url) : playClip(url))
+        : speakNeural(clean, lang, effectiveRate);
+      clip.then(res, e => {
+        if (queuedSignal?.aborted) return res();
+        log('warn', 'neural voice unavailable: ' + e.message); speakBrowser(clean, res, effectiveRate);
+      });
       return;
     }
     speakBrowser(clean, res, effectiveRate);
-  }).then(() => { engine('tts', false); stateMsg.classList.remove('caption'); });
+  });
 }
 function speakBrowser(clean, res, rate) {
     if (!('speechSynthesis' in window)) return res();
@@ -1144,8 +1171,9 @@ let speechPulse = 0, wordTimer = 0, lastSpoken = { text: '', at: 0 };
 // Speak while writing (speech-stream.js): sentences of the answer are spoken as they are finished, one at a time.
 const earlyNeural = () => settings.persona === 'friday' && !settings.voice && settings.neuralVoice !== false;   // English only: other languages are translated after the stream
 const speechQueue = SpeechStream.createQueue({
-  prefetch: clean => (earlyNeural() ? neuralClip(clean, 'en') : undefined),
-  play: async (clean, prep) => {
+  prefetch: (clean, context) => (!context?.emotion && earlyNeural() ? neuralClip(clean, 'en') : undefined),
+  play: async (clean, prep, context) => {
+    if (context?.emotion) return playEmotion(clean, context);
     engine('tts', true);
     try {
       lastSpoken = { text: clean, at: Date.now() };
@@ -1154,6 +1182,50 @@ const speechQueue = SpeechStream.createQueue({
     } finally { if (!speechQueue.waiting) { engine('tts', false); stateMsg.classList.remove('caption'); } }
   },
 });
+async function playEmotion(clean, { emotion, rate }) {
+  const controller = new AbortController();
+  emotionPlayback = controller;
+  const { signal } = controller;
+  engine('tts', true);
+  try {
+    if (!settings.emotionMode || !settings.tts) return;
+    if (clean.length > EmotionVoice.maxText) return await speakStandard(clean, rate, signal);
+    $('#emotionVoiceNote').textContent = 'Preparing Rumik speech. The first reply can take about a minute.';
+    setState('SPEAKING', 'Preparing expressive voice…');
+    try {
+      const response = await fetch(API + '/emotion-voice', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ text: clean, emotion: emotion.emotion, pace: emotion.pace, language: emotion.language }),
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(detail.error || 'Expressive audio is unavailable.');
+      }
+      if (!response.headers.get('content-type')?.includes('audio/wav')) throw new Error('Rumik did not return playable audio.');
+      const clip = await response.blob();
+      if (signal.aborted) return;
+      const first = (clean.match(/^[^.!?।]{1,110}[.!?।]?/) || [clean])[0];
+      lastSpoken = { text: clean, at: Date.now() };
+      stateMsg.textContent = first; stateMsg.classList.add('caption'); markLang(stateMsg, first);
+      await playClip(URL.createObjectURL(clip), true);
+      if (!signal.aborted) $('#emotionVoiceNote').textContent = 'Rumik generated this reply locally.';
+    } catch (error) {
+      if (!signal.aborted) {
+        const detail = error.message || 'Expressive audio is unavailable.';
+        $('#emotionVoiceNote').textContent = detail + ' Using the standard voice.';
+        log('warn', 'Emotion Mode: ' + detail);
+        setState('SPEAKING', 'Using standard voice…');
+        await speakStandard(clean, rate, signal);
+      }
+    }
+  } finally {
+    if (emotionPlayback === controller) {
+      emotionPlayback = null;
+      if (signal.aborted && settings.emotionMode) $('#emotionVoiceNote').textContent = 'Expressive speech stopped.';
+      if (!speechQueue.waiting) { engine('tts', false); stateMsg.classList.remove('caption'); }
+    }
+  }
+}
 // "stop" / the STOP button / Esc: the voice, the sentences still waiting, and the answer being written, all at once.
 function stopEverything() { window.AssistantPage?.cancelVoice(); stopSpeaking(); if (llmAbort) llmAbort.abort(); }
 // Keeps Telugu/Kannada letters too — otherwise every Telugu reply looked empty and was never recognised as an echo.
@@ -1277,7 +1349,7 @@ function typeMD(el, text, instant) {
   });
 }
 const replyQ = []; let pumping = false;
-function jarvisSay(o) { replyQ.push(o); pump(); }
+function jarvisSay(o) { replyQ.push(settings.emotionMode ? { ...o, emotionSignal: responseEmotionSignal } : o); pump(); }
 async function pump() {
   if (pumping) return; pumping = true;
   while (replyQ.length) { const o = replyQ.shift(); await renderReply(o); if (replyQ.length) await sleep(140); }
@@ -1295,7 +1367,7 @@ async function renderReply(o) {
   const typed = o.node ? Promise.resolve() : typeMD(node.bodyEl, text, o.instant);
   // spokenEarly: the answer was already spoken sentence by sentence while it was being written; only the closing note (if any) is left to say
   const spoken = o.spokenEarly ? (async () => { if (o.earlySuffix && settings.tts) speechQueue.add(o.earlySuffix); await speechQueue.idle(); })()
-    : (!o.noTTS && settings.tts) ? speak(o.speak || text) : sleep(200);
+    : (!o.noTTS && settings.tts) ? speak(o.speak || text, { alert: o.alert, signal: o.emotionSignal, standardVoice: o.standardVoice }) : sleep(200);
   if (o.card) {
     const dl = document.createElement('dl'); dl.className = 'info-card';
     dl.innerHTML = o.card.map(([k, v]) => '<dt>' + escHtml(k) + '</dt><dd>' + escHtml(v) + '</dd>').join('');
@@ -2965,8 +3037,9 @@ async function askLLM(userText, opts) {
   const t0 = performance.now();
   let acc = '', raf = 0;
   // Speak while writing: only for ordinary chat answers in English, with the voice on, and never when the answer is cut to "N lines".
-  const early = (opts.earlySpeech && !opts.calmVoice && settings.tts && settings.speakWhileWriting !== false && !limit && Lang.replyLang() === 'en'
-    ? SpeechStream.createEarly({ enqueue: t => speechQueue.add(t), isEnglish: t => Lang.detect(t) === 'en' }) : null);
+  const speechModeAtStart = emotionModeVersion;
+  const early = (opts.earlySpeech && !opts.calmVoice && settings.tts && !settings.emotionMode && settings.speakWhileWriting !== false && !limit && Lang.replyLang() === 'en'
+    ? SpeechStream.createEarly({ enqueue: t => { if (speechModeAtStart === emotionModeVersion) speechQueue.add(t); }, isEnglish: t => Lang.detect(t) === 'en' }) : null);
   // setTimeout rather than rAF so streaming still renders when the window is in the background.
   const paint = () => { raf = 0; if (!/^\s*</.test(acc)) { node.bodyEl.innerHTML = renderMD(acc); node.bodyEl.classList.add('typing'); messages.scrollTop = messages.scrollHeight; } };
   try {
@@ -3018,7 +3091,7 @@ async function askLLM(userText, opts) {
   node.bodyEl.innerHTML = renderMD(answer);
   messages.scrollTop = messages.scrollHeight;
   log('ai', 'AI answered in ' + secs + 's (' + answer.length + ' chars)');
-  const earlyResult = early ? early.finish() : null;   // says the last sentence, and whether "the full answer is on screen" is needed
+  const earlyResult = early && speechModeAtStart === emotionModeVersion ? early.finish() : null;
   return { node, text: answer, limit, early: earlyResult, meta: 'LOCAL AI · ' + llm.model + ' · ' + secs + 's' + (opts.web ? ' · +' + opts.web.source : '') };
 }
 
@@ -3270,6 +3343,14 @@ async function handleUser(text, source, correctedTurn = false) {
   }
   text = (text || '').trim(); if (!text) return;
   if (typeof window.__lockPing === 'function') window.__lockPing();   // spoken commands count as "still here" for the auto-lock
+  const emotionToggle = EmotionVoice.command(safetyText);
+  if (emotionToggle !== null) {
+    setEmotionMode(emotionToggle);
+    addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text');
+    jarvisSay({ text: emotionToggle ? 'Experimental Emotion Mode is on.' : 'Emotion Mode is off.',
+      intent: 'EMOTION_MODE', noPersona: true, standardVoice: true, instant: true });
+    return;
+  }
   if (document.body.classList.contains('immersive') && immersiveCloseCommand.test(text)) {
     closeImmersivePanel(true);
     return;
@@ -4875,6 +4956,40 @@ function srWatch(node) {
 }
 new MutationObserver(muts => { if (!srReady) return; for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('msg') && n.classList.contains('jarvis')) srWatch(n); }).observe(messages, { childList: true });
 bindSwitch('#ttsToggle', 'tts', v => { if (!v) stopSpeaking(); loadVoices(); });
+function syncEmotionSettings() {
+  bindSwitchState('#emotionModeToggle', 'emotionMode');
+  for (const id of ['emotionTone', 'emotionPace', 'emotionLanguage']) $('#' + id).disabled = !settings.emotionMode;
+  $('#emotionVoicePreview').disabled = !settings.emotionMode;
+  const note = $('#emotionVoiceNote');
+  note.textContent = settings.emotionMode ? 'Expressive speech can take longer. Say “turn off Emotion Mode” to switch back.' : '';
+  if (settings.emotionMode) fetch(API + '/emotion-voice/status', { cache: 'no-store' })
+    .then(response => response.json()).then(status => {
+      if (settings.emotionMode && !status.available) note.textContent = 'Local Rumik is unavailable here. Replies use the standard voice.';
+    }).catch(() => {});
+}
+function setEmotionMode(enabled) {
+  if (settings.emotionMode !== enabled) { emotionModeVersion++; stopSpeaking(); }
+  settings.emotionMode = enabled;
+  saveSettings();
+  syncEmotionSettings();
+}
+$('#emotionModeToggle').addEventListener('click', () => { setEmotionMode(!settings.emotionMode); sfx.key(); });
+$('#emotionVoicePreview').addEventListener('click', async () => {
+  if (!settings.emotionMode) return;
+  if (!settings.tts) return toast('Turn on Speak replies to test Emotion Mode.');
+  if (busy || speechQueue.active || isSpeakingNow()) return toast('Wait for the current reply or press Stop.');
+  const samples = { hi: 'नमस्ते! आपकी कक्षा नौ बजे शुरू होगी।', te: 'నమస్కారం! మీ తరగతి తొమ్మిది గంటలకు మొదలవుతుంది.',
+    ta: 'வணக்கம்! உங்கள் வகுப்பு ஒன்பது மணிக்குத் தொடங்கும்.', kn: 'ನಮಸ್ಕಾರ! ನಿಮ್ಮ ತರಗತಿ ಒಂಬತ್ತು ಗಂಟೆಗೆ ಶುರುವಾಗುತ್ತದೆ.' };
+  const prior = state;
+  await speak(samples[settings.emotionLanguage] || 'Good morning! Your class starts at nine. Take your maths notebook.');
+  if (state === 'SPEAKING' && !pumping && !busy) setState(prior);
+});
+for (const id of ['emotionTone', 'emotionPace', 'emotionLanguage']) {
+  const select = $('#' + id);
+  select.value = settings[id];
+  select.addEventListener('change', () => { settings[id] = select.value; saveSettings(); });
+}
+syncEmotionSettings();
 bindSwitch('#soundToggle', 'sound');
 bindSwitch('#attendancePromptToggle', 'attendancePrompt');
 { const sel = $('#attendanceMinSel'); if (sel) { sel.value = String(attMin()); sel.addEventListener('change', () => { settings.attendanceMin = +sel.value; saveSettings(); renderTasks(); toast('Attendance target: ' + attMin() + '%'); }); } }

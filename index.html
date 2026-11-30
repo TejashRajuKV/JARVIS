@@ -490,6 +490,12 @@
     <div class="s-sec">
       <h3>VOICE</h3>
       <div class="s-row"><label>Speak replies<small>BROWSER TEXT-TO-SPEECH</small></label><button class="switch on" id="ttsToggle" role="switch" aria-checked="true"></button></div>
+      <div class="s-row"><label>Emotion Mode<small>EXPERIMENTAL · LOCAL EXPRESSIVE VOICE</small></label><button class="switch" id="emotionModeToggle" role="switch" aria-checked="false"></button></div>
+      <div class="s-row"><label>Emotion</label><select id="emotionTone" disabled><option value="auto">Automatic</option><option value="professional">Professional</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="sad">Sad</option><option value="angry">Angry</option></select></div>
+      <div class="s-row"><label>Expressive speaking pace</label><select id="emotionPace" disabled><option value="steady">Steady</option><option value="slow">Slow</option><option value="fast">Fast</option></select></div>
+      <div class="s-row"><label>Accent for Latin-script replies</label><select id="emotionLanguage" disabled><option value="auto">Automatic</option><option value="en">Indian English</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="ta">Tamil</option><option value="kn">Kannada</option></select></div>
+      <div class="s-note" id="emotionVoiceNote" aria-live="polite"></div>
+      <div class="s-row"><label for="emotionVoicePreview">Test expressive voice</label><button class="btn" id="emotionVoicePreview" disabled>PLAY SAMPLE</button></div>
       <div class="s-row"><label>Assistant<small>JARVIS OR FRIDAY</small></label><select id="personaSelect"><option value="jarvis">J.A.R.V.I.S.</option><option value="friday">F.R.I.D.A.Y.</option></select></div>
       <div class="s-row"><label>Speech language<small>WHAT THE MIC LISTENS FOR</small></label><select id="speechLangSelect"><option value="en">ENGLISH</option><option value="te" lang="te">తెలుగు</option><option value="kn" lang="kn">ಕನ್ನಡ</option></select></div>
       <div class="s-row"><label>Microphone engine<small>HOW JARVIS TURNS YOUR VOICE INTO TEXT</small></label><select id="speechEngineSelect"><option value="web">Web Speech API</option><option value="whisper">Whisper · local</option></select></div>
@@ -610,6 +616,7 @@
   <script src="persona.js"></script>
   <script src="emotion-intelligence.js"></script>
   <script src="lang.js"></script>
+  <script src="emotion-voice.js"></script>
   <script src="vendor/qrcode.js"></script>
   <script src="cdnpins.js"></script>
   <script src="scanmath.js"></script>

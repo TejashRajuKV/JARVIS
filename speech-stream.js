@@ -115,12 +115,12 @@ const SpeechStream = (() => {
       try {
         while (items.length && mine === epoch) {
           const it = items.shift();
-          try { await play(it.text, it.prep); } catch { /* a sentence that cannot be spoken is skipped */ }
+          try { await play(it.text, it.prep, it.context); } catch { /* a sentence that cannot be spoken is skipped */ }
         }
       } finally { if (mine === epoch) running = false; settle(); }
     }
     return {
-      add(text) { let prep; try { prep = prefetch ? prefetch(text) : undefined; if (prep && prep.catch) prep.catch(() => {}); } catch { prep = undefined; } items.push({ text, prep }); run(); },
+      add(text, context) { let prep; try { prep = prefetch ? prefetch(text, context) : undefined; if (prep && prep.catch) prep.catch(() => {}); } catch { prep = undefined; } items.push({ text, prep, context }); run(); },
       clear() { epoch++; items = []; running = false; settle(); },
       idle() { return running || items.length ? new Promise(r => waiters.push(r)) : Promise.resolve(); },
       get active() { return running || items.length > 0; },

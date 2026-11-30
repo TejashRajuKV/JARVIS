@@ -140,6 +140,10 @@ const hit = new Set();
 
     /* ---------- health & status ---------- */
     check('Status', 'health answers', (await get('/api/health')).status === 200);
+    const nonPage = { headers: { 'Sec-Fetch-Site': 'none' } };
+    check('Emotion Mode', 'readiness does not grant synthesis to non-page requests', (await get('/api/emotion-voice/status', nonPage)).json.available === false);
+    check('Emotion Mode', 'a request outside the local JARVIS page is refused before model load',
+      (await post('/api/emotion-voice', { text: 'Test', emotion: 'happy', pace: 'steady', language: 'en' }, nonPage)).status === 403);
     check('Status', 'LLM status reports the AI as unreachable (dead port), without crashing', (await get('/api/llm/status')).status < 500);
     check('Status', 'remote (Tailscale) status answers', (await get('/api/remote/status')).status < 500);
     check('Status', 'hotkey status answers', (await get('/api/hotkey/status')).status < 500);

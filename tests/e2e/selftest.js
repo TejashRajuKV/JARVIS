@@ -828,6 +828,49 @@
     await Skills.loadPacks(); SkillRouter.reset(); script = ['Sure. Paste the function and I will look for bugs.'];
     r = await say('please review my code and point out any bugs in the function', { limit: 12000 });
     check('Skills', 'a message that fits a skill gets a "USE THE CODE-REVIEW SKILL" button under the answer, and the answer itself is not delayed', has(r, /USE THE CODE-REVIEW SKILL/) && has(r, /look for bugs/), r.text);
+    // Use the normal speech queue with local audio and device playback stubbed.
+    await idle(8000);
+    const chatFetch = window.fetch, RealAudio = window.Audio, emotionCalls = [];
+    let played = 0, voiceOutcome = 'wav', interrupted = false;
+    window.Audio = class {
+      play() { this.paused = false; played++; setTimeout(() => this.onended?.(), 30); return Promise.resolve(); }
+      pause() { this.paused = true; this.onpause?.(); }
+    };
+    window.fetch = (url, opts) => {
+      if (!String(url).endsWith('/emotion-voice')) return chatFetch(url, opts);
+      emotionCalls.push(JSON.parse(opts.body));
+      if (voiceOutcome === 'hold') return new Promise((resolve, reject) => {
+        opts.signal.addEventListener('abort', () => { interrupted = true; reject(opts.signal.reason); }, { once: true });
+      });
+      return Promise.resolve(voiceOutcome === 'wav' ? new Response(new Blob(['wav'], { type: 'audio/wav' }))
+        : new Response(null, { status: 503 }));
+    };
+    try {
+      await speak('Good morning.');
+      check('Emotion Mode', 'a fresh page uses standard speech with no Rumik request', !settings.emotionMode && emotionCalls.length === 0);
+      await handleUser('turn on emotion mode', 'voice');
+      await idle(8000);
+      const tone = document.getElementById('emotionTone'), pace = document.getElementById('emotionPace');
+      tone.value = 'happy'; tone.dispatchEvent(new Event('change'));
+      pace.value = 'slow'; pace.dispatchEvent(new Event('change'));
+      await speak('வணக்கம்!');
+      check('Emotion Mode', 'voice enables the UI and Tamil uses manual controls through the shared audio queue',
+        document.getElementById('emotionModeToggle').getAttribute('aria-checked') === 'true' &&
+        emotionCalls[0]?.language === 'ta' && emotionCalls[0]?.emotion === 'happy' && emotionCalls[0]?.pace === 'slow' && played === 1, emotionCalls);
+      voiceOutcome = 'error';
+      const beforeFallback = spoken.length;
+      await speak('Use the standard voice for this reply.');
+      check('Emotion Mode', 'synthesis failure falls back to the existing voice', spoken.length === beforeFallback + 1, spoken.at(-1));
+      voiceOutcome = 'hold';
+      const pendingSpeech = speak('Stop this pending voice.');
+      await handleUser('turn off emotion mode', 'voice');
+      await pendingSpeech;
+      check('Emotion Mode', 'voice disable cancels synthesis and disables manual controls', interrupted && !settings.emotionMode && tone.disabled);
+    } finally {
+      setEmotionMode(false);
+      window.fetch = chatFetch;
+      window.Audio = RealAudio;
+    }
     settings.tts = false; speechSynthesis.speak = realSpeak; speechSynthesis.cancel = realCancel;
     // archive: what was said above is saved, searchable, and can be erased
     await Extras.archiveFlush();

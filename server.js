@@ -136,7 +136,9 @@ for(const provider of config.providers||[])if(provider.apiKeyRef) {
 // Each call's outcome (model, time, kind of error; never the text or a key) goes to a small history for "check my AI" (aihealth.js).
 const aiCalls = require('./aihealth').createRecorder({ file: path.join(SANDBOX, '.ai-calls.json') });
 process.on('exit', () => aiCalls.flush());
-const llm = require('./llm')({ getConfig: () => config, saveConfig, OLLAMA, DEFAULT_MODEL, onCall: aiCalls.record });
+const emotionSynthesis = require('./emotion-synthesis');
+const localCompute = emotionSynthesis.createLane();
+const llm = require('./llm')({ getConfig: () => config, saveConfig, OLLAMA, DEFAULT_MODEL, onCall: aiCalls.record, localCompute });
 llm.routes(app);
 
 // Windows Hello approvals (hello.js). Mounted before every route so its guard sees shutdown/delete/wipe first.
@@ -1247,15 +1249,19 @@ app.get('/api/llm/status', async (req, res) => {
 app.post('/api/llm/warm', async (req, res) => {
   const model = String(req.body.model || DEFAULT_MODEL);
   if (llm.isCloud(model)) return res.json({ success: true, cloud: true }); // nothing to load
+  const compute = localCompute.enter(model, { background: true });
+  const release = typeof compute === 'function' ? compute : await compute;
   try {
     const r = await fetch(`${OLLAMA}/api/generate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model, keep_alive: '30m' }), signal: AbortSignal.timeout(180000),
     });
+    // Keep the compute slot until Ollama has finished loading the model.
+    await r.text();
     res.json({ success: r.ok });
   } catch (e) {
     res.json({ success: false, error: e.message });
-  }
+  } finally { release(); }
 });
 
 // Small non-streaming LLM calls from the page (rolling conversation memory).
@@ -2939,6 +2945,7 @@ require('./ocr')(app, { IS_WIN, IS_MAC });
 require('./commerce')(app, { webSearch, pageText }); // public-listing comparison + safe WhatsApp/ticket/shopping hand-offs; never sends or pays automatically
 require('./portwatch')(app, { IS_WIN, IS_MAC });
 require('./tts')(app);
+emotionSynthesis.register(app, { lane: localCompute, ollama: OLLAMA });
 
 /* ---------------- Face recognition greeting (Phase 3.11) ----------------
    Additive endpoints for storing/loading the enrolled face descriptor.

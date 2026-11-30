@@ -103,8 +103,8 @@ function buildRequest(kind, prov, o, adapt = {}) {
   const base = String(prov.baseUrl || '').replace(/\/+$/, '');
   if (kind === 'ollama') {
     const m2 = msgs.map((m, i) => (lastUser(i) ? { ...m, images: imgs } : m));
-    const body = { model: o.model, stream: !!o.stream, think: false, keep_alive: '30m',
-      options: { temperature: o.temperature == null ? 0.5 : o.temperature, num_predict: maxTokens, ...(o.numCtx ? { num_ctx: fitNumCtx(o.numCtx, o, msgs) } : {}) },
+    const body = { model: o.model, stream: !!o.stream, think: false, keep_alive: o.keepAlive ?? '30m',
+      options: { temperature: o.temperature == null ? 0.5 : o.temperature, num_predict: maxTokens, ...(o.cpuOnly && { num_gpu: 0 }), ...(o.numCtx ? { num_ctx: fitNumCtx(o.numCtx, o, msgs) } : {}) },
       messages: [...(o.system ? [{ role: 'system', content: o.system }] : []), ...m2] };
     if (o.json) body.format = 'json';
     return { url: base + '/api/chat', headers: { 'Content-Type': 'application/json' }, body };
@@ -214,7 +214,7 @@ function parseEmbedReply(kind, j) {
 }
 
 /* ---------- the model layer ---------- */
-function createLLM({ getConfig, saveConfig, OLLAMA, DEFAULT_MODEL, onCall }) {
+function createLLM({ getConfig, saveConfig, OLLAMA, DEFAULT_MODEL, onCall, localCompute }) {
   const providers = () => (Array.isArray(getConfig().providers) ? getConfig().providers : []);
   // Optional: onCall({provider, model, ok, ms, stream, error}) after every AI call, for the health history (aihealth.js).
   // It gets the outcome only, never the question, the answer or a key; a failing listener never affects the call.
@@ -248,15 +248,19 @@ function createLLM({ getConfig, saveConfig, OLLAMA, DEFAULT_MODEL, onCall }) {
     if (bad) throw bad;
     if (r.kind !== 'ollama') require('./privacy-filter').guard(ins.map(content => ({content})));
     const req = buildEmbedRequest(r.kind, r.prov, { model: r.model, inputs: ins });
-    let res;
-    try { res = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: AbortSignal.timeout(timeoutMs) }); }
-    catch (e) { throw new Error((r.kind === 'ollama' ? 'Local LLM unavailable — is Ollama running?' : r.prov.label + ' is unreachable') + ' (' + scrub(e.message, r.prov.apiKey) + ')'); }
-    const text = await res.text().catch(() => '');
-    if (!res.ok) throw friendlyError(res.status, r.prov.label, text, r.prov.apiKey);
-    let j; try { j = JSON.parse(text); } catch { throw new Error(r.prov.label + ' sent a malformed embedding reply'); }
-    const vecs = parseEmbedReply(r.kind, j);
-    if (!vecs || vecs.length !== ins.length) throw new Error(r.prov.label + ' returned the wrong number of embeddings');
-    return vecs;
+    const compute = r.kind === 'ollama' && localCompute ? localCompute.enter(r.model, { background: true }) : null;
+    const release = !compute || typeof compute === 'function' ? compute : await compute;
+    try {
+      let res;
+      try { res = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: AbortSignal.timeout(timeoutMs) }); }
+      catch (e) { throw new Error((r.kind === 'ollama' ? 'Local LLM unavailable — is Ollama running?' : r.prov.label + ' is unreachable') + ' (' + scrub(e.message, r.prov.apiKey) + ')'); }
+      const text = await res.text().catch(() => '');
+      if (!res.ok) throw friendlyError(res.status, r.prov.label, text, r.prov.apiKey);
+      let j; try { j = JSON.parse(text); } catch { throw new Error(r.prov.label + ' sent a malformed embedding reply'); }
+      const vecs = parseEmbedReply(r.kind, j);
+      if (!vecs || vecs.length !== ins.length) throw new Error(r.prov.label + ' returned the wrong number of embeddings');
+      return vecs;
+    } finally { release?.(); }
   }
 
   // Every chat call goes through here: time it and report success or failure (a user-cancelled call is neither).
@@ -307,7 +311,11 @@ function createLLM({ getConfig, saveConfig, OLLAMA, DEFAULT_MODEL, onCall }) {
   async function sendRaw(o, stream) {
     const r = resolve(o.model);
     if (r.kind !== 'ollama') require('./privacy-filter').guard([{ content: o.system || '' }, ...(o.messages || [])]);
-    const release = r.kind === 'ollama' && !o.noQueue ? await acquire(o) : () => {};
+    const releaseSlot = r.kind === 'ollama' && !o.noQueue ? await acquire(o) : () => {};
+    const compute = r.kind === 'ollama' && localCompute ? localCompute.enter(r.model, { background: o.priority !== 0 }) : null;
+    const releaseCompute = !compute || typeof compute === 'function' ? compute : await compute;
+    let released = false;
+    const release = () => { if (!released) { released = true; releaseCompute?.(); releaseSlot(); } };
     try { const out = await sendRaw2(o, stream, r); out.release = release; return out; }
     catch (e) {
       release();
