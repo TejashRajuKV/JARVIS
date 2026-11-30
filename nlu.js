@@ -1,6 +1,7 @@
 'use strict';
 /* JARVIS natural-language layer: normalize → classify (rules + fuzzy) → args. */
 const NLU = (() => {
+  const FAST_PATH_CONFIDENCE = 0.85;
   /* ---------- catalogues ---------- */
   const APPS = [
     { k: 'chrome', n: 'Google Chrome', names: ['chrome', 'google chrome'] },
@@ -143,6 +144,14 @@ const NLU = (() => {
     for (const [bad, good] of Object.entries(TYPOS)) s = s.replace(new RegExp(`(^|[^\\w'])${esc(bad)}(?=$|[^\\w'])`, 'g'), `$1${good}`);
     s = s.replace(/\b(bluetooth|wifi|mode|display|screen|lights?|sound|volume|notifications|it) of$/, '$1 off');
     s = wordsToNumbers(s);
+    // Keep the requested action and value when the user phrases a command politely.
+    const politeAction = /^(?:would you mind) (setting|changing|lowering|raising|reducing|increasing|dimming|brightening|opening|starting)\b/.exec(s);
+    if (politeAction) {
+      const verbs = { setting:'set', changing:'change', lowering:'lower', raising:'raise', reducing:'reduce', increasing:'increase', dimming:'dim', brightening:'brighten', opening:'open', starting:'start' };
+      s = verbs[politeAction[1]] + s.slice(politeAction[0].length);
+    }
+    s = s.replace(/^can we (?=(?:set|open|start|lower|raise|reduce|increase|dim|brighten)\b)/, '')
+      .replace(/\b(?:(?:this|my|the) )?laptop(?:'s)? (?=volume\b)/, 'the ');
     const isGreetingOnly = /^(hi|hello|hey|yo|hii+|helo|hola|namaste|good (morning|afternoon|evening|night))[\s!.]*$/.test(s);
     if (!isGreetingOnly) {
       for (let i = 0; i < 4; i++) {
@@ -376,6 +385,7 @@ const NLU = (() => {
       let h = +m[1]; const min = m[2] ? +m[2] : 0; const ap = (m[3] || '').replace(/\./g, '');
       if (h > 23 || min > 59) return null;
       if (ap === 'pm' && h < 12) h += 12;
+      if (!ap && h > 0 && h < 12 && /\b(?:tonight|evening)\b/.test(s)) h += 12;
       if (ap === 'am' && h === 12) h = 0;
       return { h, m: min, explicit: !!ap && ap !== "o'clock" && ap !== 'oclock' || h > 12 };
     }
@@ -873,7 +883,14 @@ const NLU = (() => {
     }).join(' ');
     return changed ? out : null;
   }
+  const capabilityQuestion = text => /^(?:can|could|does|do|is|are) (?:this|my|the|your) (?:laptop|computer|pc|device)\b/i.test(text);
+  const matchGoogleForm = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:fill(?:\s+(?:out|in))?|finish|complete|inspect|read|help (?:me )?(?:fill(?: out)?|complete))\s+(?:the |this |my |a )?google\s+form(?:\s+tab)?|there(?:'s| is)\s+(?:a |the )?google\s+form(?:\s+tab)?[,.]?\s+(?:please\s+)?(?:fill(?:\s+out)?|complete|finish)\s+(?:it|that|the form))(?:\s+(https:\/\/\S+))?[.!?]*$/i.exec(String(text).trim());
+  const matchRoomStart = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:watch|guard|monitor|keep an eye on)\s+(?:my|the)\s+room|(?:start|begin)\s+(?:the\s+)?room\s+(?:watch|guard)|room\s+watch\s+on)\s*[.!?]*$/i.test(text);
   function classify(norm, ctx) {
+    const browserForm=matchGoogleForm(norm.text);
+    if (browserForm) return {intent:'GOOGLE_FORM', confidence:1, tool:null, args:{url:browserForm[1]}, text:norm.text};
+    if (matchRoomStart(norm.text)) return {intent:'ROOM_WATCH', confidence:1, tool:null, args:{}, text:norm.text};
+    if (capabilityQuestion(norm.text)) return { intent:'CONVERSATION', confidence:.5, tool:null, args:{}, text:norm.text };
     const r = classifyRules(norm, ctx);
     // Strengthening: if the first pass returned CONVERSATION or a low-confidence rule match,
     // try fuzzyFix on the input and re-classify. The original code only re-checked on bare/
@@ -889,7 +906,7 @@ const NLU = (() => {
     const r2 = classifyRules(Object.assign({}, norm, { text: fixed }), ctx);
     // Only override the original result if the fuzzy-fix produced a meaningfully better match:
     // a non-CONVERSATION intent with confidence >= 0.85 AND higher than the original.
-    if (r2.intent !== 'CONVERSATION' && !r2.bare && r2.confidence >= .85 && r2.confidence > (r.confidence || 0)) {
+    if (r2.intent !== 'CONVERSATION' && !r2.bare && r2.confidence >= FAST_PATH_CONFIDENCE && r2.confidence > (r.confidence || 0)) {
       return Object.assign(r2, { corrected: fixed });
     }
     return r;
@@ -930,11 +947,40 @@ const NLU = (() => {
     }
     let negated = false;
     // Run the original classifier on the (possibly rewritten) text.
-    const result = classifyRulesInner(Object.assign({}, norm, { text: s }), ctx);
+    const result = rankRules(Object.assign({}, norm, { text: s }), ctx);
     if (negated) result._negated = true;
     return result;
   }
-  function classifyRulesInner(norm, ctx) {
+  function rankRules(norm, ctx) {
+    const matches = R.filter(([,test]) => typeof test === 'function' ? test(norm.text) : (test.lastIndex=0,test.test(norm.text)));
+    if (!matches.length) return classifyRulesInner(norm, ctx);
+    const unique = new Map();
+    // Explicit refinements resolve intentional overlapping rule families. These
+    // relationships are independent of table order; unrelated ties remain reviewable.
+    const refinements={PRAISE:['THANKS'],GOODNIGHT:['GOODBYE'],PANIC_OFF:['MEDIA_PLAY'],
+      CLIP_TRANSFORM:['EXPLAIN_CLIPBOARD'],SUMMARISE_LINK:['EXPLAIN_CLIPBOARD'],CLIP_TOOL:['CLIP_TRANSFORM'],
+      CLIPBOARD_TO_FILE:['CLIP_TRANSFORM','ASK_FILES'],SYSTEM_STATE:['SYS_ALL'],POWER_PLAN:['SYS_BATTERY'],
+      SHOW_DESKTOP:['OPEN_KNOWN_FOLDER'],OPEN_KNOWN_FOLDER:['OPEN_FOLDER'],DATA_SIZE:['UNIT_CONVERT'],
+      CONTEST_REMIND:['REMIND','CONTESTS'],ROUTINE_SCHEDULE:['ROUTINE_RUN'],DIRECTIONS_OPEN:['DIRECTIONS'],
+      ADD_TODO:['DONE_TODO'],COUNT_FOLDERS:['LIST_FILES'],STUDY_TODAY:['PLAN_DAY'],
+      ATTENDANCE_MARK:['DONE_TODO'],REMIND:['REMEMBER'],SAVE_CODE:['WRITE_FILE']};
+    for (const row of matches) {
+      const candidate = classifyRulesInner(norm, ctx, row);
+      const match=typeof row[1]==='function'?null:norm.text.match(row[1]);
+      candidate.rankScore=candidate.confidence+.15*(match?.[0]?.length||norm.text.length)/Math.max(1,norm.text.length);
+      if(matches.some(other=>(refinements[candidate.intent]||[]).includes(other[0])))candidate.rankScore+=.2;
+      const previous = unique.get(candidate.intent);
+      if (!previous || candidate.rankScore > previous.rankScore) unique.set(candidate.intent, candidate);
+    }
+    const candidates = [...unique.values()].sort((a,b)=>b.rankScore-a.rankScore||a.intent.localeCompare(b.intent));
+    const top = {...candidates[0]};
+    top.candidates = candidates.slice(0,5).map(c=>({intent:c.intent,confidence:c.confidence,score:c.rankScore}));
+    if (candidates.length>1 && candidates[1].confidence>=.85 && top.rankScore-candidates[1].rankScore<.005) {
+      top.ambiguous=true;top.needsReview=true;top.confidence=Math.min(top.confidence,.75);
+    }
+    return top;
+  }
+  function classifyRulesInner(norm, ctx, onlyRule) {
     if (presence(norm)) return { intent: 'PRESENCE', confidence: .98, tool: null, args: {}, text: norm.text };
     // "hi jarvis" / "good morning jarvis": the wake word was stripped, so recover the greeting from the raw text.
     const rawGreet = String(norm.original || '').toLowerCase().replace(/[.!,?]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1026,11 +1072,18 @@ const NLU = (() => {
       return { intent: 'CONVERSATION', confidence: .5, tool: null, args: {}, text: s };
     // Just the verb ("open", "launch") names nothing to open — ask, instead of searching the web for the word "open".
     if (/^(?:open|launch|start|run|load|close|quit)(?: it up| up)?$/.test(s)) return { intent: 'ASK_WHAT', confidence: .95, tool: null, args: { verb: s.split(' ')[0] }, text: s };
+    const documentSite = /^(?:open|pull up|bring up|show) (?:the |my )?([\w -]+\b(?:notes?|documents?|files?) (?:website|site))$/.exec(s);
+    if (documentSite) return { intent: 'OPEN_WEB', confidence: .97, tool: 'openWeb', args: { query: documentSite[1] }, text: s };
+    const mixedNotes = /^(?:pull up|bring up|open|show|find|locate) (?:me )?my [\w -]{1,80} (?:notes?|documents?|files?)(?:,? (?:and|then|and then) |[,;] )(?:how|why|explain|what|who|where|when|can you explain)\b/.test(s);
+    if (mixedNotes) return { intent: 'CONVERSATION', confidence: .5, tool: null, args: { splitNotesRequest: true }, text: s };
+    const localNotes = /^(?:pull up|bring up|open|show|find|locate) (?:me )?my ([\w -]{1,80}?) (?:notes?|documents?|files?)$/.exec(s);
+    if (localNotes && !/\b(?:website|online|web|site|and|then)\b/.test(localNotes[1]))
+      return { intent: 'SEARCH_FILES', confidence: .97, tool: 'searchFiles', args: { localDocument: localNotes[1] }, text: s };
     // A document name may start with a command noun ("task-results.md", "weather.txt").
     // Resolve explicit document reads before broader task-list or weather matches.
     if (/^(?:read|show|display)(?: me)?(?: the| my)?\s+["']?[^"'\r\n]+\.(?:txt|md|pdf)["']?(?:\s+(?:file|note|document))?$/.test(s))
       return { intent: 'READ_FILE', confidence: .96, tool: 'readFile', args: {}, text: s };
-    for (const [intent, test, conf, tool] of R) {
+    for (const [intent, test, conf, tool] of (onlyRule ? [onlyRule] : R)) {
       const ok = typeof test === 'function' ? test(s) : test.test(s);
       if (ok) {
         let c = conf;
@@ -1282,5 +1335,5 @@ const NLU = (() => {
   }
 
   const TOOL_COUNT = new Set(R.map(r => r[3]).filter(Boolean)).size;
-  return { tryCalc, inferFileNames, APPS, SITES, TOOL_COUNT, normalize, classify, romanLang, fromRoman, findApp, findSite, bareSiteName, bestResult, editorFolder, setInstalledApps, appByKey, parseWhen, parseDate, parseTimeOfDay, parseRepeat, convertUnits, stripWhen, dayIndex, suggest, lev, DAYS, parseCodeAsk, resolveCodeTool, CODE_ASK_TOOLS };
+  return { FAST_PATH_CONFIDENCE, capabilityQuestion, matchGoogleForm, matchRoomStart, tryCalc, inferFileNames, APPS, SITES, TOOL_COUNT, normalize, classify, romanLang, fromRoman, findApp, findSite, bareSiteName, bestResult, editorFolder, setInstalledApps, appByKey, parseWhen, parseDate, parseTimeOfDay, parseRepeat, convertUnits, stripWhen, dayIndex, suggest, lev, DAYS, parseCodeAsk, resolveCodeTool, CODE_ASK_TOOLS };
 })();

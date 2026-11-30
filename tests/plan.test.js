@@ -42,6 +42,9 @@ global.executeTool = async p => {
     case 'FOCUS_START': global.focus = { min: +((/(\d+)/.exec(p.text) || [])[1]) || 25 }; return { text: 'Focus session started.' };
     case 'BLOCK_DISTRACTIONS': return { text: 'Deep work mode', op: { kind: 'distractions', closed: ['discord', 'spotify'], all: [] },
       confirm: { onConfirm: async () => { world.running = world.running.filter(a => !['discord', 'spotify'].includes(a)); } } };
+    case 'SEARCH_FILES':
+      if (p.args.localDocument !== 'dbms') return { error: 'The plan lost the notes search query.' };
+      return { text: 'Opening dbms notes.md', op: { kind: 'file', name: 'dbms notes.md' } };
     case 'READ_FILE': return { text: '**dbms notes.md**', op: { kind: 'file', name: 'dbms notes.md' } };
     case 'CREATE_FOLDER': return { text: 'Created.', op: { kind: 'file', name: 'dsa' } };
     case 'OPEN_IN_EDITOR': return { text: 'Opened.' };
@@ -90,7 +93,7 @@ const check = (d, ok) => results.push([d, !!ok]);
   check('no per-step permission cards after the preview', said.filter(s => s.intent === 'AGENT_CONFIRM').length === 0);
   check('the preview names the goal', /Study/.test(previews[0].text));
   if (process.env.DEBUG_PLAN) console.log(executed.join(','), '\n' + res.text);
-  check('steps ran in the planned order', executed.join(',') === 'VOLUME_SET,BLOCK_DISTRACTIONS(noFocus),READ_FILE,FOCUS_START');
+  check('steps ran in the planned order', executed.join(',') === 'VOLUME_SET,BLOCK_DISTRACTIONS(noFocus),SEARCH_FILES,FOCUS_START');
   check('the distracting apps really closed (verified against running apps)', /closed Discord, Spotify|closed .*iscord/i.test(res.text));
   check('volume is read back', /volume is 30%/.test(res.text));
   check('the notes file is checked to exist', /exists: dbms notes\.md/.test(res.text));

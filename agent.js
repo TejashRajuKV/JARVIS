@@ -37,7 +37,7 @@ const Agent = (() => {
   // "a, b and c" / "a then b" / "a and b" (only when b starts a new command)
   const SPLIT = new RegExp('\\s*(?:,|;|\\band then\\b|\\bthen\\b|\\bafter that\\b)\\s*|\\s+and\\s+(?=' + ACTION.source.slice(1) + ')', 'i');
   const cls = x => NLU.classify(NLU.normalize(x, settings.wakeWord), ctx);
-  const known = p => p.intent !== 'CONVERSATION' && p.confidence >= 0.85;
+  const known = p => p.intent !== 'CONVERSATION' && p.confidence >= (NLU.FAST_PATH_CONFIDENCE ?? .85);
   // "set volume to 30 and tell me a joke": also split on "and" when both sides are commands JARVIS knows —
   // but never inside one command's content ("remind me to buy milk and eggs", "search for tom and jerry").
   function splitAnd(chunk) {
@@ -242,6 +242,7 @@ const Agent = (() => {
     const op = one && one.op;
     const nameOf = k => (NLU.appByKey(k) || { n: k }).n;
     try {
+      if (op?.kind === 'revision_sheet') return { status: 'verified', note: op.reminded ? 'Read back the saved sheet and confirmed the reminder time.' : 'Read back the saved sheet.' };
       if (op?.kind === 'ollama_inventory') return { status: op.complete ? 'verified' : 'unverified',
         note: op.complete ? 'Read the requested lists directly from Ollama.' : 'Ollama returned only part of the requested inventory.' };
       if (op && op.kind === 'desktop') return {status:op.verified ? 'verified' : 'unverified',note:op.note || 'Inspect the application to check the result.'};
@@ -428,7 +429,7 @@ const Agent = (() => {
   function retryableSteps(run) {
     // A declined/blocked prerequisite must remain a hard stop during retry. Otherwise its dependent
     // steps become runnable when retryRun builds a smaller plan that no longer contains that prerequisite.
-    const blocked = new Set(run.steps.filter(s => s.status === 'declined' || s.status === 'blocked').map(s => s.id));
+    const blocked = new Set(run.steps.filter(s => ['declined','blocked','skipped'].includes(s.status)).map(s => s.id));
     let changed = true;
     while (changed) {
       changed = false;
@@ -455,7 +456,7 @@ const Agent = (() => {
   // Steps a failure stopped that never needed the failed step, directly or through another stopped step — safe to
   // run on their own ("continue anyway"). The failed step itself is left as it is.
   function continuableSteps(run) {
-    const bad = new Set(run.steps.filter(s => ['failed', 'declined', 'blocked'].includes(s.status)).map(s => s.id));
+    const bad = new Set(run.steps.filter(s => ['failed', 'declined', 'blocked', 'skipped'].includes(s.status)).map(s => s.id));
     let grew = true;
     while (grew) {
       grew = false;
@@ -510,19 +511,20 @@ const Agent = (() => {
       () => continueRun(run).then(res => deliver(res, { intent: 'AGENT_RUN', confidence: 1 }))));
     if (reversible && typeof runUndoTask === 'function') actions.push(recoveryAction('ROLLBACK (' + reversible + ')', () => runUndoTask(run.id), true));
     if (run.steps.length > 1) actions.push({ label: 'INSPECT', fn: () => deliver(inspect(run.id), { intent: 'AGENT_INSPECT', confidence: 1 }) });
-    const runStatus = run.cancelled ? 'cancelled' : failed ? (ok ? 'partial' : 'failed') : nSkip ? 'partial' : 'completed';
+    const runStatus = run.cancelled ? 'cancelled' : failed ? (ok ? 'partial' : 'failed') : nSkip || nUn ? 'partial' : 'completed';
     const spokenStatus = runStatus === 'cancelled' ? 'Task cancelled, ' + Persona.sir() + '.'
       : failed ? 'The task has ' + plural(failed, 'problem') + '. ' + plural(ok, 'step') + ' completed.'
-      : runStatus === 'partial' ? 'The task is incomplete. ' + plural(nSkip, 'step') + ' did not run.'
+      : runStatus === 'partial' ? ['The task is incomplete.', nSkip && plural(nSkip, 'step') + ' did not run.', nUn && 'I could not verify ' + plural(nUn, 'step') + '.'].filter(Boolean).join(' ')
       : 'All done, ' + Persona.sir() + '. ' + plural(ok, 'step') + ' completed.';
     return { runStatus, text: render(run) + tail, speak: spokenStatus,
       intent: 'AGENT_RUN', tool: 'agent', meta: 'AGENT · ' + run.id + ' · ' + (run.ms_plan ? 'plan ' + (run.ms_plan / 1000).toFixed(1) + 's · ' : '') + 'total ' + (run.total / 1000).toFixed(1) + 's', noPersona: true, actions: actions.length ? actions : undefined };
   }
   // A card asking to allow one step (confirm / explicit tier). Resolves true / false.
   // idx: explicit step number for a virtual step built for failure recovery (not itself in run.steps).
+  const waitForAnswer = show => typeof awaitAnswer === 'function' ? awaitAnswer(show) : new Promise(show);
   function ask(run, s, idx) {
     const i = idx !== undefined ? idx : run.steps.indexOf(s);
-    return new Promise(resolve => {
+    return waitForAnswer(resolve => {
       jarvisSay({ text: (s.tier === 'explicit' ? '⚠ ' : '') + 'JARVIS wants permission to: **' + s.label + '**.\nReason: ' + (s.reason || 'this changes something on your computer.') + '\n*Plan `' + run.id + '`, step ' + (i + 1) + ' of ' + run.steps.length + '.*',
         intent: 'AGENT_CONFIRM', noPersona: true, noLocalize: false,
         confirm: { yes: s.tier === 'explicit' ? 'YES — ' + s.label.toUpperCase().slice(0, 30) : 'ALLOW', no: 'CANCEL', onConfirm: () => resolve(true), onCancel: () => resolve(false) } });
@@ -660,13 +662,13 @@ const Agent = (() => {
     if (retry.compileError || (retry.exitCode && retry.exitCode !== 0)) return attemptCompileRecovery(run, s, retry);
     return { ok: true, note: 'fixed after ' + plural(2 - rep.attemptsLeft, 'repair') + ' — ran successfully' };
   }
-  // Runs one step (after its permission gate). Nested handler confirmations count as approved, since the user just allowed it.
+  // Run a step after its permission gate. A choice discovered during execution needs its own answer.
   async function runStep(run, s, approved) {
     const previous = typeof AgentContext !== 'undefined' && AgentContext.priorFailure(s, store.get(RUNS_KEY, []));
     if (previous) {
       if (run.unattended) { s.status = 'blocked'; s.note = 'This exact step failed before; review it at the laptop before retrying.'; return; }
       busy = false; idleState();
-      const retry = await new Promise(resolve => jarvisSay({
+      const retry = await waitForAnswer(resolve => jarvisSay({
         text: '**This step failed before:** ' + s.label + '\n\n' + previous.note + '\n\nRetry this step once? Its normal permissions still apply.',
         intent: 'AGENT_FAILURE_REVIEW', noPersona: true,
         confirm: { yes: 'RETRY ONCE', no: 'CANCEL', onConfirm: () => resolve(true), onCancel: () => resolve(false) }
@@ -714,10 +716,19 @@ const Agent = (() => {
       catch (e) { res = { text: 'failed: ' + e.message }; }
       s.ms_execute = Math.round(performance.now() - t0);
       one = Array.isArray(res) ? res[0] : res;
-      if (one && one.confirm && typeof one.confirm.onConfirm === 'function') { try { await one.confirm.onConfirm(); } catch (e) { /* reported by the handler */ } }
+      if (one?.confirm && typeof one.confirm.onConfirm === 'function') {
+        if (run.unattended) { s.status = 'skipped'; s.note = 'This choice needs your answer.'; return; }
+        const accepted = await waitForAnswer(done => jarvisSay({ ...one, confirm: {
+          ...one.confirm, onConfirm: () => done(true), onCancel: () => done(false)
+        } }));
+        if (!accepted || run.cancelled || store.get('jarvis.emergencyStopped', false)) {
+          s.status = 'declined'; s.note = 'The requested change was cancelled.'; return;
+        }
+        await one.confirm.onConfirm();
+      }
     } finally { if (hasUndo) { Undo.setRun(null); s.undoable = Undo.countRun(run.id) - u0; } }
     if (one && one.askLLM) { s.status = 'skipped'; s.note = 'needs the AI — ask it by itself'; return; }
-    if (one && one.absent) { s.status = 'skipped'; s.note = one.text; return; }
+    if (one && one.absent) { s.status = s.optional ? 'verified' : 'skipped'; s.note = one.text; return; }
     if (one && one.portInUse) {
       const rec = await attemptPortRecovery(run, s, one);
       s.status = rec.ok ? 'verified' : 'failed'; s.note = rec.note;
@@ -779,18 +790,16 @@ const Agent = (() => {
     const risky = run.steps.some(s => s.tier === 'confirm' || s.tier === 'explicit');
     // Split plans of known commands preview too when any step needs permission: one approval up front instead of
     // interruptions half-way through.
-    if (!run.unattended && ((run.source === 'planner' && (run.steps.length >= 2 || risky)) || (run.source === 'split' && run.steps.length >= 2 && risky))) {
+    if (!run.unattended && (opts.review || (run.source === 'planner' && (run.steps.length >= 2 || risky)) || (run.source === 'split' && run.steps.length >= 2 && risky))) {
       try { await annotate(run.steps); } catch (e) { /* preview without state notes */ }
       busy = false; idleState();
-      const go = await new Promise(resolve => jarvisSay({ text: '**Plan: ' + (run.goal || 'your request') + '** · `' + run.id + '`\n' + run.steps.map((s, i) => (i + 1) + '. ' + (s.tier === 'safe' || /→ (?:skip|keep)$/.test(s.state || '') ? '✓ ' : '⚠ ') + s.label + (s.state ? ' — *' + s.state + '*' : s.tier !== 'safe' ? ' — *' + s.reason + '*' : '') + (s.needs && s.needs.length ? ' *(after step ' + s.needs.map(id => run.steps.findIndex(x => x.id === id) + 1).join(', ') + ')*' : '')).join('\n')
+      const go = await waitForAnswer(resolve => jarvisSay({ text: '**Plan: ' + (run.goal || 'your request') + '** · `' + run.id + '`\n' + run.steps.map((s, i) => (i + 1) + '. ' + (s.tier === 'safe' || /→ (?:skip|keep)$/.test(s.state || '') ? '✓ ' : '⚠ ') + s.label + (s.state ? ' — *' + s.state + '*' : s.tier !== 'safe' ? ' — *' + s.reason + '*' : '') + (s.needs && s.needs.length ? ' *(after step ' + s.needs.map(id => run.steps.findIndex(x => x.id === id) + 1).join(', ') + ')*' : '')).join('\n')
           + (run.notes.length ? '\n\n*Plan: ' + run.notes.join('; ') + '.*' : '') + (risky ? '\n\n*⚠ needs your permission — one EXECUTE approves them all.*' : '') + '\n\n*No changes have been made yet.*',
         intent: 'AGENT_PREVIEW', noPersona: true, confirm: { yes: 'EXECUTE', no: 'CANCEL', onConfirm: () => resolve(true), onCancel: () => resolve(false) } }));
       if (busy) await new Promise(r => { const t = setInterval(() => { if (!busy) { clearInterval(t); r(); } }, 50); });
       busy = true;
       if (!go || run.cancelled || store.get('jarvis.emergencyStopped', false)) { run.steps.forEach(s => { s.status = 'notrun'; }); finish(run); return { text: 'Cancelled — nothing was changed. (`' + run.id + '`)', intent: 'AGENT_RUN', noPersona: true }; }
       run.previewAccepted = true;
-      // The preview itself was "is this what you meant?" — reuse its EXECUTE click as the teach-me confirmation.
-      if (opts.learn) learnSave(opts.learn.text, { goal: run.goal, steps: run.steps });
     }
     // A visible way to interrupt a real multi-step run (only for AI-built plans — a split of known-safe
     // commands is normally near-instant, so a cancel button would just be noise for those).
@@ -804,7 +813,7 @@ const Agent = (() => {
     for (let i = 0; i < run.steps.length; i++) {
       if (run.cancelled || store.get('jarvis.emergencyStopped', false)) { run.cancelled = true; for (let j = i; j < run.steps.length; j++) run.steps[j].status = 'notrun'; break; }
       const s = run.steps[i];
-      const unmet = (s.needs || []).map(id => run.steps.find(x => x.id === id)).filter(d => d && ['failed', 'declined', 'blocked', 'notrun'].includes(d.status));
+      const unmet = (s.needs || []).map(id => run.steps.find(x => x.id === id)).filter(d => d && ['failed', 'declined', 'blocked', 'notrun', 'skipped'].includes(d.status));
       if (unmet.length) { s.status = 'notrun'; s.note = 'skipped — step ' + (run.steps.indexOf(unmet[0]) + 1) + ' (' + unmet[0].label + ') didn’t complete'; continue; }
       // A failed status probe, verification call, or unexpected handler exception must not strand the
       // execution record as RUNNING. Convert step-level exceptions into explicit failures and let the
@@ -879,10 +888,9 @@ const Agent = (() => {
       if (!j.ok) return failure(text, j.reason || (tool + ' is not available'));
       steps.push(fromTool(Object.assign({}, j.step, { id: 'step_' + (steps.length + 1) })));
     }
-    // locate → editor, locate → backend → frontend → browser. A project with no backend at all skips that step
-    // (status 'skipped', not failed), so a frontend-only project still starts; a backend that crashes stops the rest.
+    // The backend is optional for frontend-only projects. A backend that exists must start successfully.
     const [loc, , back, front, url] = steps;
-    steps[1].needs = [loc.id]; back.needs = [loc.id]; front.needs = [loc.id, back.id]; url.needs = [front.id];
+    steps[1].needs = [loc.id]; back.needs = [loc.id]; back.optional = true; front.needs = [loc.id, back.id]; url.needs = [front.id];
     return execute({ goal: 'Prepare the environment for ' + name, steps }, { source: 'planner', ms_route: tRoute, stopOnFail: false });
   }
 
@@ -1150,11 +1158,11 @@ const Agent = (() => {
   function learnedMatch(text) {
     return learnedList().find(e => e.phrase === learnedKey(text)) || null;
   }
-  function learnSave(text, plan) {
+  function learnSave(text, plan, review = false) {
     const phrase = learnedKey(text);
     const list = learnedList().filter(e => e.phrase !== phrase);
     list.push({ phrase, original: text, goal: plan.goal || '', steps: plan.steps.map(s => ({ tool: s.tool, args: s.args })),
-      label: plan.steps.map(s => s.label).join(', '), createdAt: Date.now(), uses: 0 });
+      review, label: plan.steps.map(s => s.label).join(', '), createdAt: Date.now(), uses: 0 });
     while (list.length > 200) list.shift();
     store.set(LEARNED_KEY, list);
   }
@@ -1165,7 +1173,35 @@ const Agent = (() => {
   // permission → verify) — an alias, never a stored tool call that could bypass the checks.
   const MISS_KEY = 'jarvis.misses', ALIAS_KEY = 'jarvis.aliases';
   const aliasList = () => store.get(ALIAS_KEY, []);
-  const aliasMatch = text => aliasList().find(a => a.phrase === learnedKey(text)) || null;
+  function correctionScope(text) {
+    const match = /^(?:open|launch|start|bring up|pull up) (?:the )?(.+)$/.exec(learnedKey(text).replace(/[?.!]+$/, ''));
+    if (!match) return '';
+    const target = match[1].replace(/ (?:in (?:my |the )?browser|on the web|web|website)$/, '');
+    const channel = target === match[1] ? 'default' : 'browser';
+    const entry = NLU.findApp(target) || NLU.findSite(target);
+    if (!entry?.names.includes(target)) return '';
+    return channel + ':' + (entry.k || entry.url);
+  }
+  function aliasMatch(text) {
+    const key = learnedKey(text);
+    const list = aliasList();
+    const exact = list.find(a => a.phrase === key);
+    if (exact) return exact;
+    const scope = correctionScope(text);
+    if (!scope) return null;
+    const matches = list.filter(a => a.scope === scope);
+    return matches.length === 1 ? matches[0] : null;
+  }
+  function forgetCommand(text) {
+    const key = learnedKey(text);
+    const aliases = aliasList().filter(a => a.phrase !== key);
+    const workflows = learnedList().filter(a => a.phrase !== key);
+    if (aliases.length === aliasList().length && workflows.length === learnedList().length) return false;
+    store.set(ALIAS_KEY, aliases);
+    store.set(LEARNED_KEY, workflows);
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.forgetExample(text);
+    return true;
+  }
   function recordMiss(text, how) {
     const phrase = learnedKey(text);
     if (!phrase || phrase.length < 3 || aliasMatch(text) || learnedMatch(text)) return;
@@ -1177,17 +1213,23 @@ const Agent = (() => {
   const missList = () => store.get(MISS_KEY, []).filter(m => !aliasMatch(m.original) && !learnedMatch(m.original)).reverse();
   const forgetMiss = phrase => store.set(MISS_KEY, store.get(MISS_KEY, []).filter(m => m.phrase !== phrase));
   // → { ok, text }
-  function teach(phrase, command) {
+  function teach(phrase, command, { correction = false } = {}) {
     const cmd = String(command || '').trim().replace(/^["']|["']$/g, '');
     const key = learnedKey(phrase);
     if (!cmd) return { ok: false, text: 'Tell me the command to run, e.g. "set volume to 30".' };
     if (learnedKey(cmd) === key) return { ok: false, text: 'That’s the same phrase — tell me a command I already understand.' };
-    if (aliasMatch(cmd)) return { ok: false, text: '“' + cmd + '” is itself a taught phrase — use the command it stands for.' };
+    if (aliasList().some(a => a.phrase === learnedKey(cmd) && a.phrase !== key)) return { ok: false, text: '“' + cmd + '” is itself a taught phrase — use the command it stands for.' };
     const list = aliasList().filter(a => a.phrase !== key);
-    list.push({ phrase: key, original: String(phrase).slice(0, 120), command: cmd.slice(0, 300), at: Date.now() });
+    list.push({ phrase: key, original: String(phrase).slice(0, 120), command: cmd.slice(0, 300), ...(correction ? { scope: correctionScope(phrase) } : {}), at: Date.now() });
     while (list.length > 100) list.shift();
     store.set(ALIAS_KEY, list); forgetMiss(key);
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.teach(phrase,cmd);
     return { ok: true, text: '✓ From now on, “' + phrase + '” means **' + cmd + '**. Say "forget what you’ve learned" to clear taught phrases.' };
+  }
+  function editAlias(phrase, command) {
+    const previous = aliasList().find(a => a.phrase === learnedKey(phrase));
+    if (!previous) return { ok:false, text:'I couldn’t find that learned phrase.' };
+    return teach(previous.original, command, { correction: !!previous.scope });
   }
   function forgetLearned(phrase) { store.set(LEARNED_KEY, learnedList().filter(e => e.phrase !== phrase)); }
   function forgetAllLearned() { store.set(LEARNED_KEY, []); store.set(ALIAS_KEY, []); }
@@ -1208,42 +1250,42 @@ const Agent = (() => {
       steps.push(fromTool(Object.assign({}, j.step, { id: 'step_' + (steps.length + 1) })));
     }
     const list = learnedList(); const rec = list.find(e => e.phrase === entry.phrase); if (rec) { rec.uses = (rec.uses || 0) + 1; store.set(LEARNED_KEY, list); }
-    return execute({ goal: entry.goal, steps }, { source: 'learned', stopOnFail: true });
+    return execute({ goal: entry.goal, steps }, { source: 'learned', stopOnFail: true, review: entry.review === true });
   }
   function failure(text, reason) {
     return { text: 'I couldn’t build a safe plan for that — ' + reason + '. Nothing was changed.', intent: 'AGENT_FAILED', noPersona: true,
       suggestions: ['Try: open VS Code, then start a 25 minute focus session'], actions: [{ label: 'RETRY', fn: () => handleUser(text, 'text') }, { label: 'JUST ANSWER IT', fn: () => { ctx.answerOnly = true; handleUser(text, 'text'); } }] };
   }
   // Ask the planner. Action requests never fall back to the chat model.
-  async function plan(text, tRoute) {
+  async function plan(text, tRoute, options = {}) {
     setState('PROCESSING', 'Planning…');
     const t0 = performance.now();
-    const j = await callTool('/agent/plan', { text, model: llm.model || undefined, context: typeof focusSummary === 'function' ? focusSummary() : '',
+    const j = await callTool('/agent/plan', { text, groundTargets: true, model: llm.model || undefined, context: typeof focusSummary === 'function' ? focusSummary() : '',
       failures: typeof AgentContext !== 'undefined' ? AgentContext.failureAdvice(store.get(RUNS_KEY, [])) : '',
       taskMemory: store.get(RUNS_KEY, []).slice(-2).map(r => r.summary || '').filter(Boolean).join('\n').slice(0, 2400) });
     const ms = performance.now() - t0;
+    if (options.epoch !== undefined) {
+      const safety = await getJSON('/safety/status');
+      if (safety.stopped || safety.epoch !== options.epoch) return { text:'The workflow expired after emergency stop.', runStatus:'cancelled', noPersona:true };
+    }
+    if (j.ask) return {text:j.ask,clarify:true,noPersona:true};
     if (j.empty) return null;                                // the planner says it isn't an action → normal chat path
     if (!j.ok) {
       log('warn', 'plan rejected: ' + (j.reason || j.error) + ' (' + Math.round(ms) + 'ms)');
       return failure(text, j.reason || j.error || 'unknown problem');
     }
     const steps = j.plan.steps.map(fromTool);
-    // A single guessed step for a phrase the rules don't know: confirm the interpretation once — folding in
-    // the tool's own risk reason so there's one card, not two — then remember it for next time.
-    if (steps.length === 1 && !learnedMatch(text)) {
-      const s = steps[0];
-      busy = false; idleState();
-      const go = await new Promise(resolve => jarvisSay({
-        text: 'I don’t have a command for that yet — my best guess is: **' + s.label + '**.' + (s.tier !== 'safe' ? '\n*' + s.reason + '*' : '') + '\n\nRun it, and remember this phrase means this from now on?',
-        intent: 'AGENT_LEARN', noPersona: true,
-        confirm: { yes: 'YES, DO THAT', no: 'NO', onConfirm: () => resolve(true), onCancel: () => resolve(false) } }));
-      if (busy) await new Promise(r => { const t = setInterval(() => { if (!busy) { clearInterval(t); r(); } }, 50); });
-      busy = true;
-      if (!go) return { text: 'Okay — tell me what you meant and I’ll try again.', intent: 'AGENT_LEARN', noPersona: true };
-      learnSave(text, { goal: j.plan.goal, steps });
-      return execute({ goal: j.plan.goal, steps }, { source: 'learned-new', ms_route: tRoute, ms_plan: ms, stopOnFail: true, preApproved: true });
+    const workflow = { goal: j.plan.goal, steps: j.plan.steps.map((step, i) => ({ ...step, label: steps[i].label })) };
+    const result = await execute({ goal: j.plan.goal, steps }, { source: 'planner', ms_route: tRoute, ms_plan: ms, stopOnFail: true, review: true });
+    if (result.runStatus === 'completed' && steps.every(step => step.status === 'verified')) {
+      const phrase = options.phrase || text;
+      jarvisSay({ text: 'Save this verified workflow as **' + phrase + '**?', noPersona: true,
+        confirm: { yes: 'SAVE COMMAND', no: 'JUST THIS TIME', onConfirm: () => {
+          learnSave(phrase, workflow, true);
+          jarvisSay({ text: 'Saved **' + phrase + '**.', noPersona: true });
+        }, onCancel: () => {} } });
     }
-    return execute({ goal: j.plan.goal, steps }, { source: 'planner', ms_route: tRoute, ms_plan: ms, stopOnFail: true, learn: { text } });
+    return result;
   }
   // One tool call chosen by the chat model: validate on the server, gate it, run it, verify it.
   async function chatTool(tool, args, tRoute) {
@@ -1352,8 +1394,8 @@ const Agent = (() => {
     }
   }
   { const t = setTimeout(reportInterrupted, 4000), t2 = setInterval(reportInterrupted, 60e3); if (t && t.unref) { t.unref(); t2.unref(); } }
-  return { cancel, sweepInterrupted, recoverySummary, active: () => [...active].map(r => r.id), route, parts, optimize, splitGoal, annotate, DISTRACTORS, isAction, wantsAction, isQuestion, execute, handleMulti, plan, chatTool, runUnattended, watchSingle, preSingle, history, formatRun, inspect, registry, tierFor, lastRuns, envGoal, prepareEnvironment, retryableSteps,
-    learnedMatch, learnSave, runLearned, learnedSummary, forgetAllLearned, learnedCount, recordMiss, missList, forgetMiss, aliasMatch, teach, learnGoal, learnLanguage,
+  return { fromTool, cancel, sweepInterrupted, recoverySummary, active: () => [...active].map(r => r.id), route, parts, optimize, splitGoal, annotate, DISTRACTORS, isAction, wantsAction, isQuestion, execute, handleMulti, plan, chatTool, runUnattended, watchSingle, preSingle, history, formatRun, inspect, registry, tierFor, lastRuns, envGoal, prepareEnvironment, retryableSteps,
+    learnedMatch, learnSave, runLearned, learnedSummary, forgetAllLearned, learnedCount, recordMiss, missList, forgetMiss, aliasMatch, teach, editAlias, forgetCommand, learnGoal, learnLanguage,
     createProjectGoal, createProject, explainLastAction, LEARN_LANG_MAP,
     designPromptGoal, buildTcreiPrompt, DESIGN_PROMPT_QUESTIONS, DESIGN_PROMPT_STEPS,
     GUIDED_FLOWS, matchGuidedFlow };

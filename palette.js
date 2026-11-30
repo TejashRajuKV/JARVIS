@@ -58,6 +58,8 @@
     add('Solve from a photo', 'solve this from a photo', 'Camera', 'the local AI looks at the picture');
     add('Lock when I leave (on/off)', 'lock when I leave', 'Camera', 'webcam looks for a face; locks JARVIS');
     add('Watch my room', 'watch my room', 'Camera', 'movement alert; pictures stay on this laptop');
+    add('Room watch status', 'room watch status', 'Camera', 'camera frames and movement alerts');
+    add('Stop watching the room', 'stop watching the room', 'Camera', 'turn off room monitoring');
     add('Search my old chats…', 'what did I decide about ', 'Study', 'every message is kept on this laptop');
     add('Import my timetable', 'import my timetable', 'Study', 'photo, calendar file or pasted lines');
     add('Start lecture mode…', 'start lecture mode for ', 'Study', 'listens, saves a transcript, writes notes');
@@ -85,6 +87,8 @@
     add('Top processes', 'top processes', 'System');
     add('Screenshot', 'take a screenshot', 'System');
     add('Read my screen', 'read my screen', 'System');
+    add('List open windows', 'list open windows', 'System', 'find the window name to read or control');
+    add('Complete this Google Form', 'complete this Google Form', 'Browser', 'select the form tab with the JARVIS extension first');
     add('What can you do?', 'what can you do', 'Help');
     add('Why did you do that?', 'why did you do that', 'Help');
     // Learned phrases (command learning)

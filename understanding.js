@@ -53,8 +53,8 @@
       /^(?:it(?:'s| is) too dark in here|i(?:'m| am) leaving)[.!?]*$/i.test(original) ? 'Which action should I take? I will not infer a device change from that statement.' : null);
     return { version: 1, original, text: norm.text, language: translated.language, intent: classified.intent,
       confidence: classified.confidence, entities, slots, references, scope, clarification,
-      candidates: [{ intent: classified.intent, confidence: classified.confidence }],
-      executable: !clarification && classified.intent !== 'NEGATED' && classified.intent !== 'CONVERSATION' && classified.confidence >= .85 };
+      candidates: classified.candidates || [{ intent: classified.intent, confidence: classified.confidence }],
+      executable: !clarification && !classified.needsReview && classified.intent !== 'NEGATED' && classified.intent !== 'CONVERSATION' && classified.confidence >= .85 };
   }
   function createDialogue({ load = () => null, save = () => {}, now = Date.now, ttl = 30 * 60000 } = {}) {
     let state = load();

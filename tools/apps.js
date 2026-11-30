@@ -11,7 +11,8 @@ ToolHandlers.add('apps', async function (p, raw, s, a) {
       const site = NLU.findSite(q);
       const target = q.replace(/^(open|launch|start|run|fire up|boot up|boot|pull up|bring up|load|show me)\s+(up\s+)?(the\s+|my\s+)?/, '');
       // An explicit web alias such as "WhatsApp Web" takes priority over a partial app name.
-      if (site && (!app || (site.names.includes(target) && !app.names.includes(target)))) return openSite(site);
+      const explicitWeb = /\b(?:web|website|browser)\b/i.test(q) && !/\b(?:desktop|not|except)\b/i.test(q);
+      if (site && (!app || explicitWeb || (site.names.includes(target) && !app.names.includes(target)))) return openSite(site);
       if (app) {
         toolStep('openApplication → ' + app.k);
         const r = await callTool('/tool/openApplication', { app: app.k });

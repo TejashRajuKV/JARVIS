@@ -15,6 +15,7 @@ const CASES = [
   ['find bus tickets from Bengaluru to Hyderabad tomorrow', 'COMMERCE_COMPARE'],
   ['what is the cheapest laptop under 50000 on Amazon and Flipkart', 'COMMERCE_COMPARE'],
   // core commands
+  ['Would you mind setting the laptop volume to 30?', 'VOLUME_SET'],
   ['yo can u fire up crome pls', 'OPEN_APPLICATION'], ['ogoen YouTube', 'OPEN_APPLICATION'], ['ogone youtube', 'OPEN_APPLICATION'], ['opne youtube', 'OPEN_APPLICATION'], ['hey jarvis open spotfy', 'OPEN_APPLICATION'], ['close it', 'CONTEXT_CLOSE'],
   ["how's my battery doing", 'SYS_BATTERY'], ["what's thirty times 12", 'CALCULATE'], ['set a timer for half a minute', 'SET_TIMER'],
   ['remind me to call mom at 6pm', 'REMIND'], ['remind me every day at 9pm to revise', 'REMIND'], ['add milk to my shopping list', 'ADD_TODO'],
@@ -203,6 +204,8 @@ if (repeatRisk.intent === 'DELETE_FILE') { fail++; console.log('FAIL  [context] 
 const navigation = [
   ['open WhatsApp', '/tool/openApplication', 'whatsapp'],
   ['open WhatsApp Web', '/tool/openUrl', 'https://web.whatsapp.com'],
+  ['open whatsapp in my browser', '/tool/openUrl', 'https://web.whatsapp.com'],
+  ['open whatsapp desktop', '/tool/openApplication', 'whatsapp'],
   ['open BookMyShow', '/tool/openUrl', 'https://in.bookmyshow.com/explore/movies'],
   ['open redBus', '/tool/openUrl', 'https://www.redbus.in'],
   ['open IRCTC', '/tool/openUrl', 'https://www.irctc.co.in'],

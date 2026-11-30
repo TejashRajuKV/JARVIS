@@ -255,6 +255,7 @@ function undoRemoved(label, getList, setList, save, removed) {
 const removedFrom = (list, keep) => list.map((x, i) => [i, x]).filter(([, x]) => !keep(x));
 async function runUndo(say = true) {
   const r = await Undo.undo();
+  if (r && !r.error && r.learningTurn && typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.feedbackId('undo',r.learningTurn);
   const text = !r ? 'There’s nothing I can undo right now. (I can undo deletes, file moves and renames, a cleared chat, volume, brightness and dark mode for 30 minutes; shutdowns, sent messages and commits can’t be undone.)'
     : r.error ? 'I couldn’t undo **' + r.label + '**: ' + r.error + '.' : '↶ Undone: ' + (r.msg || r.label);
   if (say) jarvisSay({ text, intent: 'UNDO', tool: 'undo' });
@@ -267,6 +268,7 @@ async function runUndoTask(id, say = true) {
   // older plan by surprise; name it ("undo AGT-…") to go further back.
   const target = id || (Agent.lastRuns(1)[0] || {}).id;
   const r = target ? await Undo.undoRun(target) : null;
+  if (r && typeof AdaptiveNLU !== 'undefined') for (const turn of r.learningTurns || []) AdaptiveNLU.feedbackId('undo', turn);
   let text;
   if (!r) text = target
     ? 'There’s no whole plan I can undo right now: `' + target + '` has nothing left to reverse (already undone, more than 30 minutes ago, or it had no reversible steps). For an older plan, name it: “undo AGT-…”; plain “undo” takes back one single action.'
@@ -332,14 +334,14 @@ const saveFocusCtx = (immediate = false) => {
       && Number.isFinite(a.t) && now >= a.t && now - a.t < FOCUS_MS) {
       ctx.focus.lastAction = { intent: a.intent.slice(0, 80), summary: a.summary.slice(0, 160), t: a.t };
     }
-    if (Array.isArray(f.results) && Number.isFinite(f.resultsT) && now >= f.resultsT && now - f.resultsT < FOCUS_MS) { ctx.focus.results = f.results.slice(0, 30); ctx.focus.resultsT = f.resultsT; }
+    if (Array.isArray(f.results) && Number.isFinite(f.resultsT) && now >= f.resultsT && now - f.resultsT < FOCUS_MS) { ctx.focus.results = f.results.slice(0, 30); ctx.focus.resultsT = f.resultsT; ctx.focus.filesOnly = f.filesOnly === true; }
   } catch (e) { /* start fresh */ }
 })();
 const CONFIRM_MIN = 0.6;   // medium-confidence band for spoken commands: [CONFIRM_MIN, 0.85) → "did you mean …?"
 // (a drive root keeps its slash: "D:\" — "D:" alone would mean the current folder on D)
 function setFocus(kind, p) { if (p) { ctx.focus[kind] = { path: /^[a-z]:[\\/]*$/i.test(String(p)) ? String(p)[0].toUpperCase() + ':\\' : String(p).replace(/[\\/]+$/, '') || String(p), t: Date.now() }; saveFocusCtx(); } }
 function focusOf(kind) { const f = ctx.focus[kind]; return f && Date.now() - f.t < FOCUS_MS ? f : null; }
-function setResults(paths) { ctx.focus.results = (paths || []).filter(Boolean).slice(0, 30); ctx.focus.resultsT = Date.now(); saveFocusCtx(); }
+function setResults(paths, filesOnly = false) { ctx.focus.filesOnly = filesOnly; ctx.focus.results = (paths || []).filter(Boolean).slice(0, 30); ctx.focus.resultsT = Date.now(); saveFocusCtx(); }
 const joinPath = (dir, name) => /[\\/]$/.test(dir) ? dir + name : dir + (/\\/.test(dir) || /^[a-z]:/i.test(dir) ? '\\' : '/') + name;
 // The newest thing in focus ("open it"): a folder or file shown, found or created in the last 15 minutes.
 function focusNewest() {
@@ -386,19 +388,20 @@ function openFocusTarget(text) {
     const f = focusOf('file');
     if (f && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(f.path)) return { path: f.path, file: true, preview: /(?:^|[\\/])Watch[\\/]watch-\d{8}-\d{6}(?:-\d+)?\.jpg$/i.test(f.path) };
   }
-  let idx = null, m = t.match(/^(?:open|show|launch)(?: up)?\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)(?:\s+(?:one|result|folder|file|match|item))?$/);
+  let idx = null, m = t.match(/^(?:open|use|show|launch)(?: up)?\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)(?:\s+(?:one|result|folder|file|match|item))?$/);
   if (m) idx = ORDINAL[m[1]];
   else if ((m = t.match(/^(?:open|show)\s+(?:number|no\.?|#|item|result)\s*(\d{1,2})$/))) idx = +m[1];
   if (idx !== null) {
     const R = ctx.focus.results || [];
-    if (!R.length || Date.now() - (ctx.focus.resultsT || 0) > FOCUS_MS) return null;
+    if (!R.length || Date.now() - (ctx.focus.resultsT || 0) > FOCUS_MS)
+      return { text: 'Which list do you mean? Ask me to find the files again so I can open the right one.' };
     const p = idx === -1 ? R[R.length - 1] : R[idx - 1];
-    return p ? { path: p } : { text: 'There ' + (R.length === 1 ? 'is only 1 item' : 'are only ' + R.length + ' items') + ' in that list, ' + Persona.sir() + '.' };
+    return p ? { path: p, file: ctx.focus.filesOnly === true } : { text: 'There ' + (R.length === 1 ? 'is only 1 item' : 'are only ' + R.length + ' items') + ' in that list, ' + Persona.sir() + '.' };
   }
   if (/^(?:open|show)(?: up)?\s+(?:it|that|this|it up|that folder|this folder|the folder|that file|the file|the new folder|the one you (?:just )?(?:made|created))$/.test(t)) {
     const f = focusNewest();
     if (!f || (ctx.lastAppT && ctx.lastAppT > f.t)) return null;   // "open it" right after an app is about the app
-    return { path: f.path };
+    return { path: f.path, file: f.kind === 'file' };
   }
   return null;
 }
@@ -418,8 +421,8 @@ async function openFocusPath(p, preferFile = false) {
       setFocus('file', p);
       return { text: 'Here is the saved room-watch image. I verified that it loaded:', speak: 'Here is the saved image.', extraNode: img, tool: 'roomSnapshotPreview', op: { kind: 'image_preview', name } };
     }
-    const f = await callTool('/tool/openFile', { name: p });
-    if (!f.error) { setFocus('file', f.path || p); return { text: 'Opening **' + (f.path || p) + '**.', speak: 'Opening it.', tool: 'openFile' }; }
+    const f = await callTool('/tool/openFile', { name: p, exactKind: 'file' });
+    if (!f.error) { ctx.lastFile = f.path || p; setFocus('file', ctx.lastFile); return { text: 'Opening **' + (f.path || p) + '**.', speak: 'Opening it.', tool: 'openFile', op: { kind: 'file', name: ctx.lastFile } }; }
     return { text: 'I couldn’t open `' + p + '`: ' + f.error + '.' };
   }
   const r = await callTool('/tool/openFolder', { name: p });
@@ -1384,6 +1387,7 @@ async function renderReply(o) {
       if (settled) return;
       settled = true; yes.disabled = no.disabled = true; d.classList.add('done'); untrack?.();
       if (o.isPending && !o.isPending()) return;
+      if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.approval(ok,o.correctionCommand);
       if (ok) { sfx.ok(); o.confirm.onConfirm(); }
       else if (o.confirm.onCancel) o.confirm.onCancel();
       else jarvisSay({ text: 'Understood — cancelled.', intent: 'CANCELLED' });
@@ -1646,7 +1650,7 @@ async function handlePhone(text) {
       const r = await Routines.run(routine); // unattended: only the routine's no-permission steps run
       reply = phonePlain(r && r.text) || 'Done.';
       if (r) jarvisSay(Object.assign({}, r, { noTTS: true }));
-    } else if (p.intent === 'CONVERSATION' || p.confidence < 0.85) {
+    } else if (p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE) {
       const ai = llmReady() ? await askLLM(text, { noTools: true }) : null;
       if (ai && ai.text) { logChat('assistant', ai.text, ai.meta); reply = ai.text; } else reply = 'The local AI isn’t available right now.';
     } else if (PHONE_DENY.has(p.intent)) {
@@ -3135,8 +3139,8 @@ function resolvePending(norm) {
   }
   if (pd.intent === 'CONFIRM_INTENT') {   // "Did you mean …?" (medium confidence) — yes runs it, no drops it
     const t = norm.original.trim().toLowerCase().replace(/[.!?]+$/, '');
-    if (/^(?:y|yes|yeah|yep|yup|sure|correct|right|exactly|ok(?:ay)?|do it|go ahead|please)$/.test(t)) return Object.assign({}, pd.p, { confidence: 0.95, fromPending: true });
-    if (/^(?:n|no|nope|nah|wrong|not that|cancel)$/.test(t)) return { intent: 'CANCELLED' };
+    if (/^(?:y|yes|yeah|yep|yup|sure|correct|right|exactly|ok(?:ay)?|do it|go ahead|please)$/.test(t)) {if(typeof AdaptiveNLU!=='undefined')AdaptiveNLU.feedback('accepted',pd.p.original||pd.p.text);return Object.assign({}, pd.p, { confidence: 0.95, fromPending: true });}
+    if (/^(?:n|no|nope|nah|wrong|not that|cancel)$/.test(t)) {if(typeof AdaptiveNLU!=='undefined')AdaptiveNLU.feedback('declined',pd.p.original||pd.p.text);return { intent: 'CANCELLED' };}
     return null;
   }
   if (pd.intent === 'DID_YOU_MEAN') {   // "yes" / "2" / "the second one" / "no" — anything else is a new request
@@ -3246,7 +3250,8 @@ async function runAfter(after, aiText, p) {
 async function deliver(result, p) {
   if (!result) return;
   const items = Array.isArray(result) ? result : [result];
-  if (items[0] && !items[0].receiptId && p && p.intent && !/^(CONVERSATION|CANCELLED|CONFIRM|UNKNOWN|SYSTEM|AGENT_RUN)$/.test(p.intent) && typeof Agent !== 'undefined') {
+  if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.observe(turnTrace,items[0],p);
+  if (items[0] && !items[0].receiptId && p && p.intent && !/^(CONVERSATION|CANCELLED|CONFIRM|UNKNOWN|SYSTEM|AGENT_RUN|NEGATED)$/.test(p.intent) && typeof Agent !== 'undefined') {
     items[0].receiptId = Agent.watchSingle(p, null, items[0]);
   }
   // The inspector: this turn's trace goes with its first reply (and becomes "the last one" for "how did you understand that").
@@ -3254,7 +3259,7 @@ async function deliver(result, p) {
     turnTrace.done = true; traceRoute(p && p.viaAI ? 'AI' : 'rules → ' + ((items[0] && items[0].tool) || (p && p.intent) || ''));
     turnTrace.ms = Math.round(performance.now() - turnTrace.t0); items[0].trace = turnTrace; lastTrace = turnTrace;
     // what happened, for "same project" / follow-ups
-    if (p && p.intent && !/^(CANCELLED|CONVERSATION|CONFIRM)$/.test(p.intent)) {
+    if (p && p.intent && !/^(CANCELLED|CONVERSATION|CONFIRM|NEGATED)$/.test(p.intent)) {
       ctx.focus.lastAction = { intent: String(p.intent).slice(0, 80), summary: String(items[0].text || '').split('\n')[0].slice(0, 160), t: Date.now() };
       saveFocusCtx(true); // Persist immediately: a reload must not beat the debounce timer.
     }
@@ -3387,6 +3392,7 @@ async function handleUser(text, source, correctedTurn = false) {
   }
   busy = true; const t0 = performance.now();
   turnTrace = { said: text, heard: rawHeard !== text ? rawHeard : '', source: source || 'text', t0, notes: [] };
+  if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.begin(turnTrace);
   // ✏️ edit: the edited message replaces the original and its reply
   if (editing && source === 'text') { const e = editing; editing = null; const i = findUserEntry(e.text, e.t); if (i >= 0 && e.text !== text) deleteExchange(i, true); }
   try {
@@ -3396,6 +3402,13 @@ async function handleUser(text, source, correctedTurn = false) {
     log('info', 'input (' + (source || 'text') + '): "' + text + '"');
     setState('PROCESSING', 'Understanding…');
 
+    if (/^(?:no|nope|do not|don['’]?t|never|stop|quit|please|wait)\b/i.test(text)) {
+      const negation = NLU.classify(NLU.normalize(text, settings.wakeWord), ctx);
+      if (negation.intent === 'NEGATED') {
+        await deliver(await executeTool(negation, text), negation);
+        return;
+      }
+    }
     const marks = await marksChatCommand(safetyText);
     if (marks) {
       await deliver({ ...marks, noPersona: true, noLocalize: true }, { intent: 'SYSTEM', confidence: 1, text });
@@ -3505,7 +3518,7 @@ async function handleUser(text, source, correctedTurn = false) {
       if (ctx.pending && ['REMIND','SET_TIMER','LANG_DAY'].includes(ctx.pending.intent)) {
         const next=text.replace(/^wait[, ]+(?:first[, ]+)?/i,'');
         const candidate=NLU.classify(NLU.normalize(next,settings.wakeWord),{});
-        if(candidate.confidence>=.85 && candidate.intent!=='CONVERSATION' && candidate.intent!==ctx.pending.intent && !NLU.parseWhen(next)) {
+        if(candidate.confidence>=NLU.FAST_PATH_CONFIDENCE && candidate.intent!=='CONVERSATION' && candidate.intent!==ctx.pending.intent && !NLU.parseWhen(next)) {
           stack.push({expires:Date.now()+30*60000,pending:structuredClone(ctx.pending)});
           store.set('jarvis.dialogueStack',stack.slice(-5));ctx.pending=null;text=next;
         }
@@ -3575,11 +3588,43 @@ async function handleUser(text, source, correctedTurn = false) {
     // "no, that's wrong" right after JARVIS acted on a command: that command was misunderstood — remember it.
     if (!ctx.pending && ctx.lastCmd && Date.now() - ctx.lastCmd.t < 60e3 && /^(no|nope|wrong|not that)\b.*|^that'?s (wrong|not (it|what i (meant|asked|wanted)))\b|^i meant\b/i.test(cmdText.trim())) {
       Agent.recordMiss(ctx.lastCmd.text, 'corrected');
+      if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.feedback('correction', ctx.lastCmd.text);
+      const previousCommand = ctx.lastCmd.text;
       ctx.lastCmd = null;
       // "no, I meant open chrome" → run "open chrome"; a bare "no / that's wrong" → acknowledge and point to TEACH.
-      const rest = cmdText.trim().replace(/^(?:no|nope|wrong|not that|that'?s (?:wrong|not (?:it|what i (?:meant|asked|wanted))))\b[\s,.!—-]*/i, '').replace(/^i meant\b[\s,:]*/i, '').trim();
+      let rest = cmdText.trim().replace(/^(?:no|nope|wrong|not that|that'?s (?:wrong|not (?:it|what i (?:meant|asked|wanted))))\b[\s,.!—-]*/i, '').replace(/^i (?:meant|mean|am saying)\b[\s,:]*/i, '').trim();
+      const contrasted = rest.match(/^(.+?)\s+(?:not|instead of)\s+(.+?)[.!]?$/i);
+      if (contrasted && /^(?:open|launch|start|visit)\b/i.test(previousCommand)) {
+        const selected = contrasted[1].replace(/^(?:open|launch|start|visit)\s+/i, '');
+        const rejected = contrasted[2].replace(/^(?:open|launch|start|visit)\s+/i, '');
+        if (NLU.findApp(selected)?.k && NLU.findApp(selected)?.k === NLU.findApp(rejected)?.k) rest = contrasted[1].trim();
+      }
+      if (/^(?:open|launch|start|visit)\b/i.test(previousCommand) && !/^(?:open|launch|start|visit)\b/i.test(rest) && (NLU.findApp(rest) || NLU.findSite(rest))) rest = 'open ' + rest;
+      if (rest.length >= 3) {
+        const corrected = rest;
+        const epoch = store.get('jarvis.emergencyEpoch', 0);
+        const expires = Date.now() + 120000;
+        const isPending = () => Date.now() < expires && !store.get('jarvis.emergencyStopped', false) && store.get('jarvis.emergencyEpoch', 0) === epoch;
+        await deliver({
+          text: 'Understood. You meant **' + corrected + '**.',
+          noPersona: true,
+          isPending,
+          confirm: { yes: 'USE CORRECTION', no: 'CANCEL', onConfirm: async () => {
+            if (!isPending()) return;
+            await handleUser(corrected, 'text');
+            if (isPending()) jarvisSay({
+              text: 'Remember this meaning for **' + previousCommand + '**?',
+              noPersona: true,
+              isPending,
+              confirm: { yes: 'REMEMBER', no: 'JUST THIS TIME',
+                onConfirm: () => { if (isPending()) jarvisSay(Agent.teach(previousCommand, corrected, { correction: true })); },
+                onCancel: () => {} }
+            });
+          }, onCancel: () => {} }
+        }, { intent: 'LEARN_TEACH', confidence: 1 });
+        return;
+      }
       if (rest.length < 3) { await deliver({ text: 'Sorry about that — noted. Say **what didn’t you understand?** to teach me what that should do.', noPersona: true }, { intent: 'LEARN_TEACH', confidence: 1 }); return; }
-      cmdText = rest;
     }
     // "how did you understand that?" — the inspector for the last turn, even with the setting off.
     if (/^(?:how did you (?:understand|interpret|read|get) (?:that|it|me)|show (?:me )?(?:your|the) reasoning|show (?:me )?how you understood(?: that| it| me)?|explain how you understood(?: that| it)?|inspect (?:that|my last (?:message|command)))[?.!]*$/i.test(cmdText.trim())) {
@@ -3644,6 +3689,10 @@ async function handleUser(text, source, correctedTurn = false) {
     }
     // "open it" / "open that folder" / "open the second one" / "open number 3": the folder or file in focus.
     if (!ctx.pending && !(typeof Skills !== 'undefined' && (Skills.state.site || Skills.state.uip || Skills.state.viva || (typeof Student !== 'undefined' && Student.active())))) {
+      if (/^how (?:do|can|should) i (?:open|find) my (?:[\w -]+ )?(?:notes|documents|files)[?.!]*$/i.test(cmdText.trim())) {
+        await deliver({ text: 'Tell me the subject, for example “find my physics notes”. If several files match, say “open the second one” or choose another number.' }, { intent: 'CONVERSATION', confidence: 1 });
+        return;
+      }
       const target = openFocusTarget(cmdText);
       if (target) { await deliver(target.text ? { text: target.text } : await openFocusPath(target.path, target.file), { intent: 'OPEN_FOCUS', confidence: 1 }); return; }
     }
@@ -3669,6 +3718,18 @@ async function handleUser(text, source, correctedTurn = false) {
     if (!ctx.pending && !answerOnly) {
       // A phrase you taught ("lecture time" → "mute and block distractions"): run the command it stands for,
       // through the same pipeline as if you had typed it.
+      const editAlias = /^edit learned command ["“](.+?)["”] to ["“](.+)["”][.!]?$/i.exec(cmdText);
+      if (editAlias) {
+        const updated = Agent.editAlias(editAlias[1], editAlias[2]);
+        await deliver({text:updated.text,noPersona:true},{intent:'LEARN_TEACH',confidence:1});
+        return;
+      }
+      const forget = /^forget (?:learned )?command ["“](.+)["”][.!]?$/i.exec(cmdText);
+      if (forget) {
+        const removed = Agent.forgetCommand(forget[1]);
+        await deliver({text:removed?'Forgot **'+forget[1]+'**.':'I couldn’t find a saved command with that name.',noPersona:true},{intent:'LEARN_TEACH',confidence:1});
+        return;
+      }
       const alias = Agent.aliasMatch(cmdText);
       if (alias) { log('info', 'taught phrase → "' + alias.command + '"'); cmdText = alias.command; }
       const learned = Agent.learnedMatch(cmdText);
@@ -3721,14 +3782,52 @@ async function handleUser(text, source, correctedTurn = false) {
     if (p && p.intent === 'FLASH_END') { await deliver(nextFlashCard(), { intent: 'FLASH_REVIEW', confidence: 1 }); return; }
     if (p) { p = { confidence: .95, original: norm.original, fromPending: true, ...p }; }
     else { p = NLU.classify(norm, ctx); p.original = norm.original; }
+    if (p.args?.splitNotesRequest) {
+      await deliver({ text: 'Please send the notes command and the question separately so I can find the right file first.' }, p);
+      return;
+    }
+    const calendarQuestion = !p.fromPending && !answerOnly && /^(?:what(?:'s| is) on|show(?: me)?) (?:my|the) calendar(?: (today|tomorrow))?$/i.exec(norm.text);
+    if (calendarQuestion) {
+      const day = calendarQuestion[1] || 'today';
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      if (day === 'tomorrow') start.setDate(start.getDate() + 1);
+      const end = new Date(start);
+      end.setDate(start.getDate() + 1);
+      const data = await getJSON('/calendar/events?from=' + start.getTime() + '&to=' + end.getTime() + '&availability=1');
+      const events = Array.isArray(data.events) ? data.events.slice(0, 25) : null;
+      const entries = events?.map(event => {
+        const time = new Date(event.start).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+        return '- ' + time + ' · ' + String(event.title).replace(/[\r\n]/g, ' ');
+      });
+      const response = !events ? 'I couldn’t read your calendar. ' + (data.error || 'Check the connected calendar feed in Settings.')
+        : entries.length ? 'On your calendar ' + day + '\n\n' + entries.join('\n')
+        : data.incomplete ? 'The calendar feed is incomplete. I couldn’t verify your schedule for ' + day + '.'
+        : 'Your connected calendar shows no events ' + day + '.';
+      await deliver({text:response,noPersona:true},{intent:'CALENDAR_READ',confidence:1});
+      return;
+    }
+    if ((p.intent==='CONVERSATION'||p.confidence<NLU.FAST_PATH_CONFIDENCE) && /^(?:cancel|cancel (?:it|that)|never ?mind|forget it|stop|stop it|abort)[.!]?$/i.test(norm.text.trim())) {
+      const pendingRouting = typeof AdaptiveNLU !== 'undefined' && AdaptiveNLU.cancelPending();
+      await deliver({text:pendingRouting?'Cancelled.':'There’s nothing to cancel right now.',intent:'CANCELLED',noPersona:true},{intent:'CANCELLED',confidence:1});return;
+    }
+    if (turnTrace && !p.fromPending && NLU.capabilityQuestion(norm.text)) turnTrace.answerRoute = true;
+    if (typeof AdaptiveNLU !== 'undefined' && !answerOnly && !turnTrace?.answerRoute) {
+      const adaptive = await AdaptiveNLU.route(norm,p,turnTrace);
+      if (adaptive) { await deliver(adaptive,{intent:turnTrace?.intent||p.intent,confidence:turnTrace?.confidence||p.confidence,original:norm.original}); return; }
+    }
+    if (p.ambiguous && !p.fromPending && !turnTrace?.answerRoute) {
+      ctx.pending={intent:'CONFIRM_INTENT',p};
+      await deliver({text:'Several command interpretations match: '+p.candidates.map(c=>c.intent.toLowerCase().replace(/_/g,' ')).join(', ')+'. Should I interpret **“'+norm.original+'”** as **'+p.intent.toLowerCase().replace(/_/g,' ')+'**? Say yes or restate it.',suggestions:['Yes','No'],noPersona:true},p);return;
+    }
     // === NLUQ hook (additive; default disabled) ============================
     // When the rule engine was unsure (CONVERSATION or confidence < 0.85) and the
     // user has enabled "Qwen NLU assist" in Settings, ask the local Qwen model
     // to extract a structured intent. Qwen is constrained to a strict whitelist
     // and never invents a tool. If Qwen fails or its confidence is below the rule
     // engine's, the rule result is kept unchanged — existing behavior is preserved.
-    if (typeof NLUQ !== 'undefined' && NLUQ.enabled && !p.fromPending && llmReady()
-        && (p.intent === 'CONVERSATION' || p.confidence < 0.85)
+    if (typeof NLUQ !== 'undefined' && NLUQ.enabled && !p.fromPending && !turnTrace?.answerRoute && llmReady()
+        && (p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE)
         && !ctx.pending) {
       try {
         const q = await NLUQ.parse(norm, ctx, p);
@@ -3744,8 +3843,12 @@ async function handleUser(text, source, correctedTurn = false) {
     // The decider (decider.js): direct tool, your local things, the local AI, or the web — from plain signals.
     const implicitSearch = p.intent === 'SEARCH_FILES' && !/\b(files?|folders?|documents?|notes?|directory)\b/i.test(norm.text);
     const sig = typeof Decider !== 'undefined' ? Decider.signals(norm.text, { intent: p.intent, confidence: p.confidence, implicitSearch }) : null;
-    const decision = sig ? Decider.decide(sig, { online: !!(settings.online && backend.online), aiReady: llmReady() }) : { route: 'LOCAL_AI', reason: '' };
+    const decision = sig ? Decider.decide(sig, { online: !!(settings.online && backend.online), aiReady: llmReady(), intentEvidence:typeof AdaptiveNLU!=='undefined'?AdaptiveNLU.evidence():{} }) : { route: 'LOCAL_AI', reason: '' };
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.reviewPolicy(p,decision);
     if (turnTrace) { turnTrace.decision = decision; turnTrace.signals = sig; }
+    if (decision.needsReview && p.intent==='CONVERSATION' && !p.fromPending && !turnTrace?.answerRoute && !answerOnly) {
+      await deliver({text:'Please clarify whether this is about your local files/apps, a web lookup, or an explanation. I’m not confident enough to choose the route.',noPersona:true},{intent:'CLARIFY_ROUTE',confidence:decision.confidence});return;
+    }
     // "find latest information about react": the file-search rule caught it, but it's a web question
     // The decision can take over from a weaker rule match: "find latest information about react" (caught by file
     // search) → web; "open the nearest atm" (caught by the generic "open the best web page") → Maps.
@@ -3753,10 +3856,10 @@ async function handleUser(text, source, correctedTurn = false) {
 
     // "cancel" / "never mind" with nothing waiting for an answer: say so, instead of asking the AI to plan it (it once
     // planned "close the app jarvis").
-    if ((p.intent === 'CONVERSATION' || p.confidence < 0.85) && /^(?:cancel|cancel (?:it|that)|never ?mind|forget it|stop|stop it|abort)[.!]?$/i.test(norm.text.trim())) {
+    if ((p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE) && /^(?:cancel|cancel (?:it|that)|never ?mind|forget it|stop|stop it|abort)[.!]?$/i.test(norm.text.trim())) {
       await deliver({ text: 'There’s nothing to cancel right now.', intent: 'CANCELLED', noPersona: true }, { intent: 'CANCELLED', confidence: 1 }); return;
     }
-    const wantsLLM = p.intent === 'CONVERSATION' || p.confidence < 0.85;
+    const wantsLLM = !!turnTrace?.answerRoute || p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE;
     // The rule matched a command that CHANGES something, but the request reads like a question about your own things
     // ("… the latest … in my project"): ask first instead of running it. Read-only commands still just run, and the
     // commands confirmGate already asks about aren't asked twice.
@@ -3770,8 +3873,7 @@ async function handleUser(text, source, correctedTurn = false) {
     // execution here. Never execute a non-safe action on a low-confidence/conflicting route without confirmation.
     // actionConflict is handled above with a more specific message; CONFIRM_GATE already has its own approval flow.
     if (!wantsLLM && decision.needsReview && !decision.actionConflict && p.intent !== 'CONVERSATION'
-      && !p.fromPending && !CONFIRM_GATE[p.intent] && Agent.tierFor
-      && Agent.tierFor(p.intent, norm.text)[0] !== 'safe') {
+      && !p.fromPending && !CONFIRM_GATE[p.intent]) {
       ctx.pending = { intent: 'CONFIRM_INTENT', p };
       traceRoute('decision policy requires review → asked before execution');
       await deliver({
@@ -3783,7 +3885,7 @@ async function handleUser(text, source, correctedTurn = false) {
     }
     // Medium confidence on something SPOKEN (the mic may have misheard): ask before acting, instead of guessing or
     // handing it to the AI. Never for questions, and not for "open <something unknown>" (that opens the best web page).
-    if (wantsLLM && spoken && p.intent !== 'CONVERSATION' && p.confidence >= CONFIRM_MIN && p.confidence < 0.85 && p.intent !== 'OPEN_APPLICATION'
+    if (wantsLLM && spoken && p.intent !== 'CONVERSATION' && p.confidence >= CONFIRM_MIN && p.confidence < NLU.FAST_PATH_CONFIDENCE && p.intent !== 'OPEN_APPLICATION'
       && !Agent.isQuestion(norm.text) && !/\?\s*$/.test(norm.text)) {
       ctx.pending = { intent: 'CONFIRM_INTENT', p };
       traceRoute('medium confidence → asked first');
@@ -3818,8 +3920,8 @@ async function handleUser(text, source, correctedTurn = false) {
     // An action the rules don't know ("set up my coding space: …"): plan it with the model, or fail safely.
     // It never goes to the chat model, which could claim it did something it didn't.
     // A request no rule understood — log it even when the AI is offline, so it can be taught later.
-    if (wantsLLM && !answerOnly && !result && Agent.wantsAction(norm.text)) Agent.recordMiss(cmdText, llmReady() ? 'planner' : 'not understood');
-    if (wantsLLM && !answerOnly && !result && llmReady() && Agent.wantsAction(norm.text)) {
+    if (wantsLLM && !answerOnly && !turnTrace?.answerRoute && !result && Agent.wantsAction(norm.text)) Agent.recordMiss(cmdText, llmReady() ? 'planner' : 'not understood');
+    if (wantsLLM && !answerOnly && !turnTrace?.answerRoute && !result && llmReady() && Agent.wantsAction(norm.text)) {
       const res = await Agent.plan(cmdText, performance.now() - tUnderstood);
       if (res) { traceRoute('AI planner (no rule matched an action)'); await deliver(res, { intent: res.intent || 'AGENT_RUN', confidence: 1 }); return; }
     }
@@ -3833,12 +3935,12 @@ async function handleUser(text, source, correctedTurn = false) {
       result = { askLLM: 'The user asked: "' + cmdText + '". You (JARVIS) cannot install, update or uninstall software yourself, and must not claim you did. Say so in one short sentence, then give clear numbered steps for doing it on Windows — the official download page or the exact command to run (winget / npm / pip), and how to check it worked. Keep it short.', noHistory: true };
     }
     // "find / show / open the React docs": the page itself — the best match opens in your browser.
-    if (wantsLLM && !result && decision.route === 'WEB_OPEN') {
+    if (wantsLLM && !result && !turnTrace?.answerRoute && decision.route === 'WEB_OPEN') {
       traceRoute('open the best page');
       await deliver(await executeTool({ intent: 'OPEN_WEB', args: { query: decision.payload.query }, original: cmdText, text: norm.text, confidence: 1 }, cmdText), { intent: 'OPEN_WEB', confidence: 1 });
       return;
     }
-    if (wantsLLM && !result && decision.route === 'MAPS') {
+    if (wantsLLM && !result && !turnTrace?.answerRoute && decision.route === 'MAPS') {
       traceRoute('Google Maps (places)');
       // understood as: what kind of place, where (most specific first), how to rank it
       const pq = decision.payload && decision.payload.query ? decision.payload : Decider.placeQuery(cmdText), mq = pq.query;
@@ -3877,7 +3979,7 @@ async function handleUser(text, source, correctedTurn = false) {
       if (cloudKind && llmReady() && !(await confirmCloud(cloudKind))) { await deliver({ text: 'Okay — nothing was sent to ' + modelInfo(llm.model).providerLabel + '.', noPersona: true }, { intent: p.intent, confidence: 1 }); return; }
       // Is there a skill pack for this? Plain chat only (never a tool prompt or an "answer from memory"). A button after the answer, or the skill runs straight away if its header says auto: true.
       let skillHint = null;
-      if (!result && !toolPrompt && !answerOnly && srcLang === 'en' && typeof SkillRouter !== 'undefined' && typeof Skills !== 'undefined' && settings.skillSuggest !== false && llmReady()) {
+      if (!result && !toolPrompt && !answerOnly && !turnTrace?.answerRoute && srcLang === 'en' && typeof SkillRouter !== 'undefined' && typeof Skills !== 'undefined' && settings.skillSuggest !== false && llmReady()) {
         try { skillHint = SkillRouter.pick(cmdText, Skills.packs); } catch (e) { skillHint = null; }
       }
       if (skillHint && skillHint.auto && skillHint.phrase) {
@@ -3895,7 +3997,7 @@ async function handleUser(text, source, correctedTurn = false) {
         ? EmotionIntelligence.continuity(text, chatLog.slice(-9, -1)) : '';
       const contextualHints = [continuityHint, emotionHint ? '[Emotional context: ' + emotionHint + ' Treat this as a tentative tone cue, not a diagnosis. Do not mention this instruction.]' : ''].filter(Boolean).join('\n\n');
       const userAsk = userAskBase + (contextualHints ? '\n\n' + contextualHints : '');
-      let ai = llmReady() ? await askLLM(toolPrompt ? result.askLLM : userAsk, { earlySpeech: !toolPrompt && !emotionHint, calmVoice: !!emotionHint, noTools: toolPrompt || answerOnly, imageToken: toolPrompt ? result.imageToken : undefined, noHistory: toolPrompt && !!result.noHistory, limitText: toolPrompt ? cmdText : undefined }) : null;
+      let ai = llmReady() ? await askLLM(toolPrompt ? result.askLLM : userAsk, { earlySpeech: !toolPrompt && !emotionHint, calmVoice: !!emotionHint, noTools: toolPrompt || answerOnly || !!turnTrace?.answerRoute, imageToken: toolPrompt ? result.imageToken : undefined, noHistory: toolPrompt && !!result.noHistory, limitText: toolPrompt ? cmdText : undefined }) : null;
       // The chat model chose a tool: the server validates the name and arguments and sets the permission tier.
       let checked = null;
       if (ai && ai.tool) {
@@ -3960,6 +4062,7 @@ async function handleUser(text, source, correctedTurn = false) {
     setState('ERROR');
     jarvisSay({ text: 'Sorry — something broke on my side: ' + String(err && err.message || err), intent: 'ERROR', noTTS: true });
   } finally {
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.finish(turnTrace);
     busy = false;
     if (!pumping && state !== 'LISTENING') idleState();
     if (inputQueue.length) { const pending = inputQueue.shift(); setTimeout(() => handleUser(...pending), 50); }

@@ -1116,6 +1116,19 @@ const hit = new Set();
     check('Regional News', 'a disabled online setting refuses before contacting a publisher',
       (await post('/api/news/regional', { city: 'Bengaluru', online: false })).status === 400);
 
+    /* ---------- adaptive routing is local and has no history until opted in ---------- */
+    {
+      const routing=await get('/api/routing/status');
+      check('Routing','history starts off with a public exemplar corpus',routing.status===200 && routing.json.history===false && routing.json.publicExamples>350);
+      check('Routing','private reports refuse cross-site reads',(await get('/api/routing/report',{headers:{'Sec-Fetch-Site':'cross-site'}})).status===403);
+      check('Routing','the initial seven-day report contains no captured text',(await get('/api/routing/report')).json.misses.length===0);
+      check('Routing','settings validate their shape',(await post('/api/routing/configure',{})).status===400);
+      check('Routing','disabled history records nothing',(await post('/api/routing/record',{id:'fixture-turn-1',text:'fixture'})).json.recorded===false && (await post('/api/routing/feedback',{id:'fixture-turn-1',signal:'undo'})).json.recorded===false);
+      check('Routing','personal teaching requires the opt-in history switch',(await post('/api/routing/teach',{text:'fixture',command:'list tasks',confirmed:true})).status===400);
+      check('Routing','empty router inputs are refused',(await post('/api/routing/resolve',{})).status===400);
+      check('Routing','public index building is asynchronous',(await post('/api/routing/index',{})).status===202);
+      check('Routing','clearing the isolated learning store succeeds',(await post('/api/routing/clear',{})).json.success===true);
+    }
     /* ---------- optional Marks routes stay closed in a default installation ---------- */
     {
       const profiles=await get('/api/marks/profiles');

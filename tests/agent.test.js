@@ -217,6 +217,13 @@ for (const t of ['open vs code', 'prepare a study setup with a 1 minute timer', 
 }
 // Command learning: pure store-backed functions (learnSave/learnedMatch/forgetAllLearned/learnedCount).
 {
+  Agent.teach('open whatsapp', 'open whatsapp web', { correction: true });
+  SAFETY.push(['correction matches equivalent app-open wording', Agent.aliasMatch('bring up whatsapp'), r => r?.command === 'open whatsapp web']);
+  SAFETY.push(['correction preserves explicit desktop scope', Agent.aliasMatch('open whatsapp desktop'), r => r === null]);
+  Agent.forgetCommand('open whatsapp');
+  SAFETY.push(['forget removes correction paraphrases', Agent.aliasMatch('bring up whatsapp'), r => r === null]);
+}
+{
   SAFETY.push(['learnedMatch: nothing learned yet', Agent.learnedMatch('spotify jorag open maadu'), r => r === null]);
   Agent.learnSave('Spotify jorag open maadu', { goal: '', steps: [{ tool: 'open_app', args: { app: 'spotify' }, label: 'Open Spotify' }] });
   const hit = Agent.learnedMatch('spotify jorag open maadu');
@@ -438,6 +445,53 @@ for (const t of ['create a project', 'create a new folder called notes', 'what i
     SAFETY.push(['preflight exception finalizes the run and stops later dependent work', { toolCalls, active: Agent.active().length, running: rec.running, first: rec.steps[0].status, second: rec.steps[1].status }, x => x.toolCalls === 0 && x.active === 0 && !x.running && x.first === 'failed' && x.second === 'notrun']);
     global.callTool = previousCallTool;
     global.executeTool = previousExecuteTool;
+  }
+
+  // A reviewed workflow can only become a command after its intended state was observed.
+  {
+    const previous = { callTool, getJSON, jarvisSay, llm:global.llm, executeTool:global.executeTool, tools:global.LLM_TOOLS };
+    const makeStep = (level,i) => ({id:'step_'+i,tool:'set_volume',intent:'VOLUME_SET',args:{level},tier:'safe'});
+    const plan = {goal:'Prepare audio',steps:[makeStep(30,1),makeStep(40,2),makeStep(50,3)]};
+    const calls = [];
+    let saved, level, failMiddle = false, needsDetails = false, previews = 0, validated = 0;
+    try {
+      global.llm = {model:'fixture'};
+      global.LLM_TOOLS = {};
+      global.getJSON = async () => ({epoch:1,stopped:false});
+      global.jarvisSay = out => {
+        if(out.confirm?.yes==='SAVE COMMAND') saved=out.confirm;
+        if(out.confirm?.yes==='EXECUTE'){previews++;setTimeout(()=>out.confirm.onConfirm(),0);}
+      };
+      global.callTool = async (url,body) => {
+        if(url==='/agent/plan') return needsDetails ? {ok:false,ask:'Which project should I open?'} : {ok:true,plan};
+        if(url==='/agent/validate'){validated++;return {ok:true,step:makeStep(body.args.level,validated)};}
+        if(url==='/sys/volume') return {level};
+        return {};
+      };
+      global.executeTool = async step => {
+        calls.push(step.args.level);
+        if(!failMiddle||step.args.level!==40) level=step.args.level;
+        return {text:'Fixture volume command'};
+      };
+      await Agent.plan('prepare fixture audio',0,{review:true,epoch:1});
+      SAFETY.push(['successful verified workflow offers separate save', !!saved&&!Agent.learnedMatch('prepare fixture audio'), Boolean]);
+      saved?.onConfirm();
+      const entry = Agent.learnedMatch('prepare fixture audio');
+      if(entry) await Agent.runLearned(entry,'prepare fixture audio');
+      SAFETY.push(['replaying a reviewed command validates all steps and previews again',validated===3&&previews===2&&calls.join(',')==='30,40,50,30,40,50',Boolean]);
+      failMiddle=true;saved=null;calls.length=0;
+      const failed = await Agent.plan('prepare alternate fixture audio',0,{review:true,epoch:1});
+      SAFETY.push(['failed middle step stops later work and offers no save',failed.runStatus==='partial'&&calls.join(',')==='30,40'&&!saved,Boolean]);
+      calls.length=0;
+      await Agent.plan('cancelled fixture audio',0,{review:true,epoch:0});
+      SAFETY.push(['changed emergency epoch blocks a workflow before preview',!calls.length&&previews===3,Boolean]);
+      needsDetails=true;
+      const asked = await Agent.plan('prepare my project',0,{epoch:1});
+      SAFETY.push(['missing workflow details are requested before preview',asked.clarify&&asked.text==='Which project should I open?'&&!calls.length&&previews===3,Boolean]);
+      Agent.forgetCommand('prepare fixture audio');
+    } finally {
+      Object.assign(global,{...previous,LLM_TOOLS:previous.tools});
+    }
   }
 
   // Phase 2 recovery summary: report checkpoint facts without returning runnable tool args.

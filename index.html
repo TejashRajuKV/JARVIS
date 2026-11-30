@@ -326,6 +326,16 @@
               <label>Maximum AI calls<input type="number" id="jobModelCalls" min="0" max="32" value="5" aria-label="Maximum AI calls"></label>
               <div id="jobList" class="daily-list" role="status"></div>
               <h3>MCP connections</h3>
+              <details id="adaptiveUnderstanding"><summary>Understanding, feedback and learning</summary>
+                <p>Semantic hints use the configured local Ollama embedding model. Every inferred action is reviewed and validated. Local history is off until enabled; it stores command text with recognized secrets redacted and outcomes for up to 30 days (2 MiB). Redaction cannot detect every secret; avoid sensitive commands while recording. Screenshots and tool outputs are excluded. Confirmed examples remain until Clear. Turning history off stops capture; Clear deletes this learning store.</p>
+                <label><input type="checkbox" id="adaptiveEnabled" checked> Semantic and structured single-command routing</label>
+                <label><input type="checkbox" id="adaptiveHistory"> Opt in to local learning history and confirmed semantic examples</label>
+                <button type="button" class="btn" id="adaptiveConfigure">Save understanding settings</button>
+                <button type="button" class="btn" id="adaptiveBuild">Build local semantic index</button>
+                <button type="button" class="btn" id="adaptiveReport">Review seven-day misses</button>
+                <button type="button" class="btn danger" id="adaptiveClear">Clear learning history and examples</button>
+                <p id="adaptiveStatus" role="status"></p><pre id="adaptiveReportText"></pre>
+              </details>
               <details id="productivityWorkbench"><summary>Documents, data, images and reviewed code</summary>
                 <form id="officeExportForm">
                   <select id="officeKind" aria-label="Export format"><option value="docx">Word document</option><option value="pptx">PowerPoint presentation</option><option value="xlsx">Excel workbook</option></select>
@@ -661,6 +671,7 @@
   <script src="desktop-control.js"></script>
   <script src="agent-runtime-page.js"></script>
   <script src="account-page.js"></script>
+  <script src="adaptive-nlu-page.js"></script>
   <script src="managed-browser-page.js"></script>
   <script src="workbench-page.js"></script>
   <script src="palette.js"></script>

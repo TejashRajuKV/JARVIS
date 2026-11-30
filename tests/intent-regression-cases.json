@@ -1,0 +1,13 @@
+[
+  [["OPEN_APPLICATION"], ["opne notepad"]],
+  [["VOLUME_SET"], ["set volume to thirty one percent"]],
+  [["NEGATED"], ["do not open my physics notes"]],
+  [["WEATHER"], ["and tomorrow?"], {"lastIntent":"WEATHER"}],
+  [["CONVERSATION"], ["how do I open my notes?", "Can this laptop set the volume to 30?", "could you pull up my physics notes and explain inertia?"]],
+  [["SEARCH_FILES"], ["could you pull up my physics notes"]],
+  [["OPEN_WEB"], ["open the physics notes website"]],
+  [["GOOGLE_FORM"], ["there is google form tab complete that", "could you fill out this Google Form"]],
+  [["ROOM_WATCH"], ["watch my room", "can you keep an eye on my room"]],
+  [["SCREEN_READ"], ["read what is on my screen"]],
+  [["CONVERSATION"], ["how do I watch my room?", "how do I complete the Google Form?"]]
+]

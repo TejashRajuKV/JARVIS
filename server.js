@@ -527,10 +527,11 @@ taskControl.onStop(() => require('./approvals').revokeAll());
 // other drives a few levels down. Folder- or file-names as people say them (sameName: "dss print" → dsa_sprint; a
 // version suffix counts for folders: "agriloop" → AGRILOOP-1, AGRILOOP61). Bounded (entries and time) and cached 30 s.
 const laptopCache = new Map();
-function laptopSearch(name, { kind, max = 6, contains = false } = {}) {
+const isDocumentName = name => /\.(?:txt|md|pdf|docx?|pptx?|xlsx?|csv)$/i.test(name);
+function laptopSearch(name, { kind, max = 6, contains = false, documentsOnly = false } = {}) {
   const want = String(name || '').trim();
   if (!want || want.length > 120) return [];
-  const key = (kind || '') + '|' + (contains ? 'c|' : '') + want.toLowerCase();
+  const key = [kind || '', max, documentsOnly].join('|') + '|' + (contains ? 'c|' : '') + want.toLowerCase();
   const hit = laptopCache.get(key);
   if (hit && Date.now() - hit.t < 30000) return hit.paths;
   const w = squashName(want), q = want.toLowerCase();
@@ -548,7 +549,7 @@ function laptopSearch(name, { kind, max = 6, contains = false } = {}) {
       scanned++;
       if (it.isSymbolicLink() || it.name.startsWith('.') || it.name.startsWith('$') || SKIP_DIRS.has(it.name) || BLOCKED_NAMES.test(it.name)) continue;
       const full = path.join(dir, it.name), isDir = it.isDirectory();
-      if ((!kind || (kind === 'folder') === isDir) && matches(it.name, isDir)) {
+      if ((!kind || (kind === 'folder') === isDir) && (!documentsOnly || !isDir && isDocumentName(it.name)) && matches(it.name, isDir)) {
         if (!seen.has(norm(full))) { seen.add(norm(full)); found.push(full); }
         if (found.length >= max) return;
         if (isDir && !contains) continue;
@@ -563,7 +564,7 @@ function laptopSearch(name, { kind, max = 6, contains = false } = {}) {
     const exact = [], close = [];
     for (let i = 0; i < fileIndex.paths.length && exact.length < max; i++) {
       const isDir = fileIndex.dirs[i] === 1;
-      if (kind && (kind === 'folder') !== isDir) continue;
+      if (kind && (kind === 'folder') !== isDir || documentsOnly && (isDir || !isDocumentName(fileIndex.paths[i]))) continue;
       const sq = fileIndex.sq[i];
       let ok, best = false;
       if (contains) ok = fileIndex.low[i].includes(q);
@@ -1481,7 +1482,8 @@ app.post('/api/tool/openFile', (req, res) => {
   res.json({ success: true, name: rel(p), path: p });
 });
 app.post('/api/tool/readFile', (req, res) => {
-  const f = findAnywhere(String(req.body.name || ''), { kind: 'file' });
+  const name = String(req.body.name || '');
+  const f = req.body.exactKind === 'file' ? findExactLocation(name, 'file') : findAnywhere(name, { kind: 'file' });
   if (!f || !f.path) return notFoundOrChoices(res, f, req.body.name);
   const p = f.path;
   if (/\.pdf$/i.test(p)) { // PDFs: the text of each page, with [page N] markers
@@ -1694,6 +1696,7 @@ app.post('/api/tool/undoCreate', (req, res) => { // removes something JARVIS cre
 app.post('/api/tool/searchFiles', (req, res) => {
   const q = String(req.body.query || '').toLowerCase().trim();
   if (!q) return res.status(400).json({ error: 'Query required' });
+  const documentsOnly = req.body.documentsOnly === true;
   const results = [], paths = [];   // paths: the same items as full paths (for "open the second one")
   const walk = (dir, depth) => {
     if (depth > 5 || results.length >= 30) return;
@@ -1702,15 +1705,19 @@ app.post('/api/tool/searchFiles', (req, res) => {
     for (const item of items) {
       if (item.name.startsWith('.') || SKIP_DIRS.has(item.name)) continue;
       const full = path.join(dir, item.name);
-      if (item.name.toLowerCase().includes(q)) { results.push(rel(full) + (item.isDirectory() ? '/' : '')); paths.push(full); }
+      if (item.name.toLowerCase().includes(q) && (!documentsOnly || item.isFile() && isDocumentName(item.name))) { results.push(rel(full) + (item.isDirectory() ? '/' : '')); paths.push(full); }
       if (item.isDirectory()) walk(full, depth + 1);
     }
   };
   try {
     allRoots().forEach(r => walk(r, 0));
     // Then the rest of the laptop (Desktop, Documents, Downloads, drives), shown as full paths.
-    if (results.length < 30) for (const p of laptopSearch(q, { contains: true, max: 30 - results.length })) {
+    if (results.length < 30) for (const p of laptopSearch(q, { contains: true, documentsOnly, max: 30 - results.length })) {
       if (!rootOf(p)) { let dir = false; try { dir = fs.statSync(p).isDirectory(); } catch {} results.push(p + (dir ? path.sep : '')); paths.push(p); }
+    }
+    if (documentsOnly) {
+      const files = [...new Set(paths)].filter(p => findExactLocation(p, 'file'));
+      return res.json({ success: true, results: files.map(rel), paths: files });
     }
     res.json({ success: true, results, paths });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -1771,6 +1778,7 @@ require('./agent-platform')(app, { SANDBOX });
 require('./workflow-memory')(app, { SANDBOX });
 require('./browser-recovery')(app, { SANDBOX, IS_WIN, IS_MAC });
 require('./desktop-automation').register(app, { control: taskControl,getConfig:()=>config,saveConfig });
+require('./intent-routing').register(app,{root:SANDBOX,registry:agentTools,llm,defaultModel:DEFAULT_MODEL,control:taskControl,ollamaUrl:OLLAMA});
 require('./agent-jobs').register(app, {
   file: path.join(SANDBOX, '.agent-jobs.json'), registry: agentTools,
   control: taskControl,

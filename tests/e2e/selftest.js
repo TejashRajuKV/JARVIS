@@ -531,7 +531,9 @@
   for (const phrase of ["don't lock the screen", 'never open chrome', "don't turn off the laptop", "don't set a timer for 5 minutes", "no, don't close it"]) {
     const nCalls = calls.length, nTimers = timers.length;
     r = await say(phrase);
-    check('Negation', '"' + phrase + '" does nothing (no tool called, no timer) and says so', /won.t/.test(r.text || '') && calls.length === nCalls && timers.length === nTimers, r.text);
+    check('Negation', '"' + phrase + '" does nothing (no tool called, no timer) and says so',
+      /won.t/.test(r.text || '') && calls.length === nCalls && timers.length === nTimers,
+      { reply:r.text, calls:calls.slice(nCalls).map(call=>call.endpoint), beforeTimers:nTimers, afterTimers:timers.length });
   }
   r = await say('turn off bluetooth');
   check('Laptop', 'switch Bluetooth off', called('/sys/radio', d => d.kind === 'bluetooth' && d.state === 'off'), r.text);

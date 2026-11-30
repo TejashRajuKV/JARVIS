@@ -344,17 +344,22 @@ ToolHandlers.add('productivity', async function (p, raw, s, a) {
     case 'SEARCH_FILES': {
       // "where is pythonProject" (no "file"/"folder" word): might not be a file at all ("where is delhi").
       const implicit = !/\b(files?|folders?|documents?|notes?|directory)\b/.test(s);
-      const q = s.replace(/\s+(?:on|in) (?:my |the |this )?(?:laptop|computer|pc|system|drives?)$/, '')
+      const q = a.localDocument || s.replace(/\s+(?:on|in) (?:my |the |this )?(?:laptop|computer|pc|system|drives?)$/, '')
         .replace(/\b(find|search( for)?|locate|where is|where's|the|my|file|files|folder|document|note|named|called|in|sandbox)\b/g, ' ').replace(/\s+/g, ' ').trim();
       if (!q) return { text: 'What file name should I look for?' };
       toolStep('searchFiles → ' + q);
-      const r = await callTool('/tool/searchFiles', { query: q });
+      const r = await callTool('/tool/searchFiles', { query: q, ...(a.localDocument && { documentsOnly: true }) });
       if (r.error) return { text: r.error };
+      setResults(r.paths || [], !!a.localDocument);
+      if (a.localDocument) {
+        if (r.paths?.length === 1 && /^(?:pull up|bring up|open|show) /.test(s)) return openFocusPath(r.paths[0], true);
+      }
+      if (p.viaAgent && a.localDocument && r.results.length !== 1)
+        return { absent: true, text: r.results.length ? 'Several notes match. Find and select the notes in chat first.' : 'No matching local notes were found.' };
       if (!r.results.length && implicit && llmReady()) return { askLLM: raw };
       if (!r.results.length) return { text: 'Nothing named "' + q + '" anywhere on this laptop.' };
-      setResults(r.paths || []);
       if (r.paths && r.paths.length === 1) setFocus(/[\\/]$/.test(r.results[0]) ? 'folder' : 'file', r.paths[0]);
-      return { text: 'Found ' + r.results.length + (r.results.length === 1 ? ' match' : ' matches') + ':\n' + r.results.slice(0, 10).map((x, i) => (i + 1) + '. `' + x + '`').join('\n') + (r.results.length > 1 ? '\n\n_Say "open the first one" or "open number 2"._' : ''), speak: 'I found ' + r.results.length + ' matches.', tool: 'searchFiles' };
+      return { text: 'Found ' + r.results.length + (r.results.length === 1 ? ' match' : ' matches') + ':\n' + r.results.slice(0, 10).map((x, i) => (i + 1) + '. `' + x + '`').join('\n') + (r.results.length > 1 ? '\n\nWhich one should I open? Say "open the first one" or "open number 2".' : ''), speak: 'I found ' + r.results.length + ' matches.', tool: 'searchFiles' };
     }
     case 'LIST_FILES': {
       // "list folders in D drive" / "show folders on my desktop" / "list files there" / "list folders in my laptop"
@@ -455,12 +460,14 @@ ToolHandlers.add('productivity', async function (p, raw, s, a) {
       if (rs.length) parts.push('**Reminders** — ' + rs.map(r => r.text + ' at ' + fmtTime(r.at)).join(', ') + '.');
       await refreshSystem();
       parts.push('**System** — CPU ' + sys.cpu + '%, RAM ' + sys.ram + '%, ' + sys.diskFree + ' GB free.');
+      const { summary, ...suggestion } = typeof briefingSuggestion === 'function' ? await briefingSuggestion() : {};
       const text = parts.join('\n');
+      const speak = summary ? text + '\n' + summary : text;
       if (settings.regionalNews && settings.online) {
         const headlines = await regionalNews();
-        return { text: text + '\n\n' + headlines.text, speak: text, tool: 'dailyBriefing', noLocalize: true };
+        return { ...suggestion, text: text + '\n\n' + headlines.text, speak, tool: 'dailyBriefing', noLocalize: true };
       }
-      return { text, tool: 'dailyBriefing' };
+      return { ...suggestion, text, speak, tool: 'dailyBriefing' };
     }
 
     /* ---- rolling conversation memory ---- */

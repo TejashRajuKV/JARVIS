@@ -2,7 +2,7 @@
    Rules: same-origin GET files only â†’ network-first, cache as offline fallback; /api/* is NEVER cached; everything else
    (chat with the AI, laptop control) still needs the backend running on this machine. */
 'use strict';
-const VERSION = 'jarvis-v75-1';   // bump when the app shell changes, so old caches are dropped
+const VERSION = 'jarvis-v75-6-1';   // bump when the app shell changes, so old caches are dropped
 const SHELL = ['index.html', 'style.css', 'themes.css', 'site-theme.css', 'ui.css', 'manifest.webmanifest',
   // NOT api/state.js: that is a full copy of your chats, memory and tasks, and the worker never answers /api/ from a cache anyway
   'lock-client.js', 'vendor/qrcode.js',
@@ -12,7 +12,7 @@ const SHELL = ['index.html', 'style.css', 'themes.css', 'site-theme.css', 'ui.cs
   'thresholds.js', 'nlu-qwen.js', 'boot-cinema.js', 'hud-overlay.js', 'dashboard.js', 'learn.js', 'transitions.js', 'face-greet.js', 'gesture.js', 'skill-hub.js', 'platform-ui.js', 'action-receipts.js', 'workspace.js',
   'boot-cinema.css', 'hud-overlay.css', 'dashboard.css', 'transitions.css', 'fm-radio.js', 'daily-features.js', 'focus-audio.js',
   'assistant-tools.js', 'assistant-features-page.js', 'media-center.js', 'desktop-control.js', 'agent-context.js', 'agent-runtime-page.js',
-  'account-page.js', 'managed-browser-page.js', 'workbench-page.js', 'emotion-voice.js'];
+  'account-page.js', 'managed-browser-page.js', 'workbench-page.js', 'emotion-voice.js', 'adaptive-nlu-page.js'];
 
 // Express routes are case-insensitive; no spelling of an API path belongs in the offline cache.
 function isApiPath(pathname) {
