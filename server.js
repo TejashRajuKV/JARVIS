@@ -1781,7 +1781,34 @@ require('./agent-jobs').register(app, {
 require('./mcp-client').register(app, { file: path.join(SANDBOX, '.mcp-connections.json'), ownPort: PORT, control: taskControl });
 require('./secret-vault').register(app,{vault:secretVault,getConfig:()=>config,saveConfig,control:taskControl});
 require('./account-connections').register(app,{vault:secretVault,getConfig:()=>config,saveConfig,control:taskControl,port:PORT});
-require('./managed-browser').register(app,{root:path.join(SANDBOX,'.managed-browser'),control:taskControl,getConfig:()=>config,saveConfig,ownedProcesses});
+require('./managed-browser').register(app,{root:path.join(SANDBOX,'.managed-browser'),control:taskControl,getConfig:()=>config,saveConfig,ownedProcesses,
+  async completeForm(request) {
+    const settings = appState['jarvis.settings'] || {};
+    if (settings.llm === false) throw new Error('AI answers are turned off in Settings.');
+    const model = settings.model && !llm.isCloud(settings.model) ? settings.model : DEFAULT_MODEL;
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(OLLAMA).hostname) ||
+        llm.isCloud(model) || /(?:^|[:_-])cloud(?:$|[:_-])/i.test(model))
+      throw new Error('Choose an installed local Ollama model in Settings to draft form answers.');
+    try {
+      let draftModel = model;
+      if (model === DEFAULT_MODEL && model === 'qwen3.5:4b') {
+        const tags = await fetch(OLLAMA.replace(/\/$/, '') + '/api/tags', {
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(1200)]),
+        }).then(res => res.ok ? res.json() : {}).catch(() => ({}));
+        if (tags.models?.some(row => row.name === 'qwen2.5:3b' && !row.remote_model && !row.remote_host))
+          draftModel = 'qwen2.5:3b';
+      }
+      return await llm.complete({ ...request, model: draftModel, json: true, numCtx: 4096,
+        cpuOnly: draftModel === 'qwen2.5:3b', keepAlive: '1m' });
+    }
+    catch (error) {
+      if (request.signal.aborted) throw new Error('Answer drafting stopped or timed out.');
+      if (/out of memory|cudaMalloc/i.test(error.message))
+        throw new Error('Ollama ran out of memory. Choose a smaller local AI model in Settings to draft answers.');
+      throw new Error('JARVIS could not reach the local AI model. Start Ollama and check the selected model in Settings.');
+    }
+  },
+});
 require('./office-exports').register(app,{SANDBOX,safePath,control:taskControl});
 require('./reviewed-execution').register(app,{SANDBOX,safePath,getConfig:()=>config,saveConfig,control:taskControl,ownedProcesses});
 require('./diagnostics')(app, { root: __dirname, sandbox: SANDBOX, ollamaUrl: OLLAMA, defaultModel: DEFAULT_MODEL });

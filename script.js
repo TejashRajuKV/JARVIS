@@ -806,6 +806,7 @@ function askApproval(action, paths, kind) {
   return awaitAnswer(done => {
     const list = paths.map(p => '`' + p + '`').join(' and ');
     const reason = kind === 'desktop' ? 'This acts on the selected application window. Review the window, control, and any text before approving.'
+      : kind === 'browser' ? 'Review what JARVIS will do in the browser before approving.'
       : kind === 'homeAssistant' ? 'This changes a Home Assistant device, so I need your permission.' : 'That is outside `~/jarvis`, so I need your permission.';
     jarvisSay({ text: '⚠ JARVIS wants to **' + (APPROVAL_VERB[action] || action) + '** ' + list + '.\n' + reason + ' _(You can also just say **yes**.)_', intent: 'APPROVAL', noPersona: true, noTTS: true,
       instant: ['desktop','mcp','account','vault','browser','execution'].includes(kind), correctionCommand: turnTrace?.said, isPending: () => pendingApproval === done,
@@ -3419,7 +3420,13 @@ async function handleUser(text, source, correctedTurn = false) {
       await deliver({ ...runtime, noPersona: true, noLocalize: true }, { intent:'AGENT_RUNTIME', confidence:1, text, original:text });
       return;
     }
-    const desktop = await window.DesktopControl?.command(text);
+    const form = !ctx.answerOnly && !ctx.pending && source !== 'phone' && await window.ManagedBrowserPage?.command(text);
+    if (form) {
+      if (form.silent) return;
+      await deliver({ ...form, noPersona: true, noLocalize: true, noTTS: true }, { intent: 'GOOGLE_FORM', confidence: 1 });
+      return;
+    }
+    const desktop = !ctx.answerOnly && !ctx.pending && source !== 'phone' && await window.DesktopControl?.command(text);
     if (desktop) {
       await deliver({ ...desktop, noPersona: true, noLocalize: true }, { intent:'DESKTOP_CONTROL', confidence:1, text, original:text });
       return;

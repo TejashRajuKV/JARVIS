@@ -15,6 +15,64 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http
  const opening=delayed.open({url:'https://example.com',approved:true,approvalToken:pending.body.approvalToken});
  delayed.close();release({close(){closed++;}});await assert.rejects(()=>opening,/cancelled/);
  assert.equal(closed,1);assert.equal(delayed.status().running,false,'a late browser launch cannot survive stop/close');
+ const formUrl='https://docs.google.com/forms/d/e/fixture/viewform';
+ const formControls=[
+  {id:'control-1',name:'What is 2 plus 2?',type:'input',inputType:'text',enabled:true,value:''},
+  {id:'control-2',name:'Your name',type:'input',inputType:'text',enabled:true,value:''},
+  {id:'control-3',name:'Submit',type:'button',inputType:'submit',enabled:true},
+ ];
+ let filled=0,submitted=0,value='';
+ const form=createBrowser({root:'unused',getConfig:()=>config,control,
+  completeForm:async request=>{
+   assert.ok(request.messages[0].content.includes('2 plus 2'));
+   assert.ok(!request.messages[0].content.includes('Your name'));
+   return '{"answers":[{"id":"control-1","answer":"4"},{"id":"control-2","answer":"Invented"}]}';
+  },
+  launch:async()=>({close(){},cdp:{async send(method,{expression}={}){
+   if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'form'}}};
+   if(method==='Page.createIsolatedWorld')return {executionContextId:1};
+   if(method!=='Runtime.evaluate')return {};
+   let output={url:formUrl,ready:'complete'};
+   if(expression.includes('function observeDom'))output={url:formUrl,title:'Fixture',token:JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1)),
+    controls:formControls.map(row=>row.id==='control-1'?{...row,value}:{...row})};
+   if(expression.includes('function actDom')){
+    const args=JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1));
+    if(args.action==='form-fill'){filled++;value=args.changes[0].value;output={verified:true,matched:1,total:1};}
+    if(args.action==='form-submit'){submitted++;output={attempted:true};}
+   }
+   if(expression.includes('invalid:'))output={url:formUrl.replace('viewform','formResponse'),text:'Your response has been recorded.',invalid:false};
+   return {result:{value:output}};
+  }}}),
+ });
+ const formOpen=await form.open({url:formUrl});
+ await form.open({url:formUrl,approved:true,approvalToken:formOpen.body.approvalToken});
+ let observation=await form.inspect();
+ assert.deepEqual((await form.formDraft({token:observation.token})).drafts,[{id:'control-1',value:'4'}]);
+ const answer={token:observation.token,changes:[{id:'control-1',value:'4'}]};
+ const fillOffer=await form.formFill(answer);assert.equal(fillOffer.status,409);assert.equal(filled,0);
+ assert.equal((await form.formFill({...answer,approved:true,approvalToken:fillOffer.body.approvalToken})).verified,true);
+ assert.equal(filled,1);
+ observation=await form.inspect();
+ const submission={token:observation.token};
+ const submitOffer=await form.formSubmit(submission);
+ assert.equal(submitOffer.status,409);assert.equal(submitted,0);
+ assert.ok(submitOffer.body.paths.some(row=>row.includes('Review the answers in the Google Forms tab')));
+ assert.ok(!submitOffer.body.paths.some(row=>row.includes('2 plus 2')));
+ const submittedResult=await form.formSubmit({...submission,approved:true,approvalToken:submitOffer.body.approvalToken});
+ assert.equal(submittedResult.verified,true);
+ await assert.rejects(()=>form.formSubmit({...submission,approved:true,approvalToken:submitOffer.body.approvalToken}),/Inspect/);
+ assert.equal(submitted,1);
+ value='';
+ observation=await form.inspect();
+ const autofilled=await form.formAutoFill({token:observation.token,changes:[{id:'control-2',value:'Untrusted override'}]});
+ assert.equal(autofilled.verified,true);
+ assert.equal(filled,2);
+ assert.equal(value,'4');
+ assert.equal(submitted,1);
+ observation=await form.inspect();
+ assert.equal((await form.formAutoFill({token:observation.token})).matched,0);
+ assert.equal(filled,2);
+ form.close();
  if(!binaries().some(p=>fs.existsSync(p))){console.log('SKIP managed browser native fixture: Edge/Chrome is unavailable');assert.report();return;}
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'jarvis-managed-'));
  const server=http.createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.end('<!doctype html><title>Managed fixture</title><label>Message<input id="message"></label><label>Choice<select id="choice"><option value="a">A</option><option value="b">B</option></select></label><input type="password" aria-label="Secret"><button id="apply">Apply</button><p id="result">Waiting</p><script>document.querySelector("#apply").onclick=()=>document.querySelector("#result").textContent="Applied: "+document.querySelector("#message").value;</script>');});
@@ -30,7 +88,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http
   assert.equal(observed.handoff,true,'password entry requires a manual handoff');
   // This fixture intentionally tests the handoff before using a page without credentials.
   await assert.rejects(()=>browser.action({token:observed.token,controlId:observed.controls[0].id,action:'click'}),/manual/);
-  server.removeAllListeners('request');server.on('request',(_req,res)=>res.end('<!doctype html><title>Managed fixture</title><label>Message<input id="message"></label><button id="apply">Apply</button><p id="result">Waiting</p><script>document.querySelector("#apply").onclick=()=>document.querySelector("#result").textContent="Applied: "+document.querySelector("#message").value;</script>'));
+  server.removeAllListeners('request');server.on('request',(_req,res)=>res.end('<!doctype html><title>Managed fixture</title><span id="message-label">Message</span><input id="message" aria-labelledby="message-label"><button id="apply">Apply</button><p id="result">Waiting</p><script>document.querySelector("#apply").onclick=()=>document.querySelector("#result").textContent="Applied: "+document.querySelector("#message").value;</script>'));
   const reload=await browser.open({url:url+'/?clean=1'});await browser.open({url:url+'/?clean=1',approved:true,approvalToken:reload.body.approvalToken});
   observed=await browser.inspect();
   const field=observed.controls.find(c=>c.name==='Message');const fill={token:observed.token,controlId:field.id,action:'fill',value:'Task 42'};
