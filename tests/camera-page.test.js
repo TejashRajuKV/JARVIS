@@ -188,6 +188,7 @@ const fresh = () => { calls.length = 0; said.length = 0; fetches.length = 0; foc
   check('room: asks first and says what it does (camera, local pictures, text-only phone alert, keep window visible); "no" starts nothing', said.some(s => s.confirm && /camera/.test(s.text) && /text-only/.test(s.text) && /No picture leaves this laptop/.test(s.text) && /visible/.test(s.text)) && /will not watch/.test(r.text) && streams === 0 && !Watch.roomOn(), said.map(s => s.text));
   confirmAnswer = true; r = await Watch.intercept('watch my room', 'text');
   check('room: after "yes" it starts with the indicator on', Watch.roomOn() && indicator.has('room') && streams === 1 && /Watching the room/.test(r.text) && /text only/.test(r.text), r.text);
+  check('room: start success requires a sampled frame', Watch._state().room?.frames === 1);
   r = await Watch.intercept('watch my room', 'text'); check('room: asking again says it is already watching', /already watching/.test(r.text) && streams === 1);
   said.length = 0; fetches.length = 0; calls.length = 0; replies['/phone/alert'] = { success: true, sent: true };
   const tick = async () => { clock += 1000; await Watch.roomStep(); };
@@ -210,6 +211,12 @@ const fresh = () => { calls.length = 0; said.length = 0; fetches.length = 0; foc
   r = await Watch.intercept('room watch status', 'phone'); check('room: status (allowed from the phone) counts alerts', /2 movement alerts/.test(r.text));
   r = await Watch.intercept('stop watching the room', 'phone'); check('room: stopping is allowed from the phone, and the camera and indicator go', /stopped watching/.test(r.text) && !Watch.roomOn() && indicator.size === 0);
   r = await Watch.intercept('stop watching the room', 'text'); check('room: stopping when not watching is fine', /was not watching/.test(r.text));
+  const getRoomStream = Camera.getStream;
+  Camera.getStream = async () => { throw Object.assign(new Error('Denied'), {name:'NotAllowedError'}); };
+  r = await Watch.intercept('could you keep an eye on my room', 'voice');
+  check('room: a denied camera request reports failure and leaves no room indicator',
+    /could not start the camera/.test(r.text) && !Watch.roomOn() && !indicator.has('room'));
+  Camera.getStream = getRoomStream;
   // phone alerts off: nothing is sent to the phone
   settings.phonePush = false; calls.length = 0; movingNow = false; const before = said.filter(s => s.alert).length; await Watch.intercept('watch my room', 'text'); movingNow = false;
   for (let i = 0; i < 12; i++) await tick(); movingNow = true; for (let i = 0; i < 4; i++) await tick();
