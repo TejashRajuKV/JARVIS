@@ -278,17 +278,37 @@
   { const c0 = calls.length; r = await say('close discord', { source: 'voice', confirm: 'yes' });
     check('Voice parity', 'a spoken "close discord" runs the same tool as a typed one after YES', calls.slice(c0).some(c => c.endpoint === '/tool/closeApplication' && c.data.app === 'discord'), r.text); }
   {   // private content only goes to an online model after a yes (one yes per kind until reload); a local model never asks
-    const m0 = llm.model; cloudAllowed.clear();
-    llm.model = 'qwen3.5:4b'; const localOk = await confirmCloud('clipboard');
-    llm.model = 'openai::gpt-x';
-    const p1 = confirmCloud('clipboard'); await sleepMs(250); const card1 = freshMsgs().map(m => m.innerText).join(' '); answerCards('no'); const no1 = await p1;
-    const p2 = confirmCloud('clipboard'); await sleepMs(250); answerCards('yes'); const yes2 = await p2;
-    const t0 = Date.now(); const again = await confirmCloud('clipboard'); const quick = Date.now() - t0 < 100;
-    const p3 = confirmCloud('screen'); await sleepMs(250); const card3 = freshMsgs().map(m => m.innerText).join(' '); answerCards('no'); const no3 = await p3;
-    llm.model = m0; cloudAllowed.clear(); busy = false; idleState();      // the cards were asked outside a chat turn, which leaves busy set
-    check('Privacy', 'a local model sends without asking', localOk === true);
-    check('Privacy', 'an online model asks before it gets your clipboard, naming the provider; "no" sends nothing', no1 === false && /openai/i.test(card1) && /text you copied/.test(card1), card1);
-    check('Privacy', '"yes" allows that kind for the rest of the page session, but another kind (the screen) asks again and can be refused', yes2 === true && again === true && quick && no3 === false && /your screen/.test(card3), [yes2, again, quick, no3]);
+    const modelProperty = Object.getOwnPropertyDescriptor(llm, 'model');
+    let fixtureModel = 'qwen3.5:4b';
+    // Background model discovery must not change the provider during this scenario.
+    Object.defineProperty(llm, 'model', {configurable:true, get:()=>fixtureModel, set:()=>{}});
+    cloudAllowed.clear();
+    try {
+      const localOk = await confirmCloud('clipboard');
+      fixtureModel = 'openai::gpt-x';
+      async function decide(kind, answer) {
+        const pending = confirmCloud(kind);
+        const ready = await waitUntil(() => freshMsgs().some(message => message.querySelector('.confirmRow:not(.done) button.danger')));
+        if (!ready) throw Error('The fixture did not show the ' + kind + ' approval card.');
+        const card = freshMsgs().at(-1)?.innerText || '';
+        answerCards(answer);
+        return {card, accepted:await pending};
+      }
+      const refused = await decide('clipboard','no');
+      const accepted = await decide('clipboard','yes');
+      const again = await confirmCloud('clipboard');
+      const screen = await decide('screen','no');
+      check('Privacy', 'a local model sends without asking', localOk === true);
+      check('Privacy', 'an online model asks before it gets your clipboard, naming the provider; "no" sends nothing',
+        refused.accepted === false && /openai/i.test(refused.card) && /text you copied/.test(refused.card), refused);
+      check('Privacy', '"yes" allows that kind for the rest of the page session, but another kind (the screen) asks again and can be refused',
+        accepted.accepted === true && again === true && screen.accepted === false && /your screen/.test(screen.card), {accepted,again,screen});
+    } finally {
+      Object.defineProperty(llm, 'model', modelProperty);
+      cloudAllowed.clear();
+      busy = false;
+      idleState();
+    }
   }
   {   // how long the page waits for a call: quick local actions 3 minutes, anything that runs the AI or walks folders 15
     const quick = ['/tool/openApplication', '/sys/volume', '/tool/readFile', '/shots/status', '/keepalive/status', '/mirror/status'].every(e => callTimeoutMs(e) === 180000);

@@ -8,7 +8,8 @@ const skipped = [];
 for (const f of files) {
   // Browser scenarios exercise two tabs and a restart; both browser suites need
   // room for cold Windows profiles. Assertions and skip handling are unchanged.
-  const timeoutMs = f === 'e2e.test.js' ? 600000 : ['api.test.js', 'browser-scenarios.test.js'].includes(f) ? 300000 : 120000;
+  // The browser self-test already has a ten-minute deadline. Leave time for startup and cleanup.
+  const timeoutMs = f === 'e2e.test.js' ? 690000 : ['api.test.js', 'browser-scenarios.test.js'].includes(f) ? 300000 : 120000;
   const startedAt = Date.now();
   const r = spawnSync(process.execPath, [path.join(__dirname, f)], { encoding: 'utf8', timeout: timeoutMs });
   const elapsedMs = Date.now() - startedAt;

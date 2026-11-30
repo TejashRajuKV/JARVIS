@@ -48,11 +48,11 @@ function killBrowser(child) {
   if (process.platform === 'win32') { try { require('child_process').execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {} }
   try { child.kill('SIGKILL'); } catch {}
 }
-// Only our test browsers: every process using a jarvis-browser-* temp profile (all of them, or just this run's).
+// Only browser processes using this run's disposable profile.
 // Edge's launcher exits once the real browser is up, so a process tree isn't enough — the profile path is the handle.
-function killLeftoverTestBrowsers(profile) {
+function killProfileBrowsers(profile) {
   if (process.platform !== 'win32') return;
-  const match = profile ? path.basename(profile) : 'jarvis-browser-';
+  const match = path.basename(profile);
   try {
     require('child_process').execFileSync('powershell.exe', ['-NoProfile', '-Command',
       "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' or Name='chrome.exe'\" | Where-Object { $_.CommandLine -match '" + match + "' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"],
@@ -62,10 +62,34 @@ function killLeftoverTestBrowsers(profile) {
 
 async function cdp(wsUrl) {
   const ws = new WebSocket(wsUrl);
-  await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('DevTools connection failed')); });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { ws.close(); reject(new Error('DevTools connection timed out')); }, 15000);
+    ws.onopen = () => { clearTimeout(timer); resolve(); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error('DevTools connection failed')); };
+  });
   let id = 0; const waiting = new Map();
-  ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
-  const send = (method, params = {}) => new Promise(res => { const i = ++id; waiting.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
+  const settle = (id, error, value) => {
+    const pending = waiting.get(id);
+    if (!pending) return;
+    waiting.delete(id);
+    clearTimeout(pending.timer);
+    if (error) pending.reject(error);
+    else pending.resolve(value);
+  };
+  ws.onmessage = m => {
+    const data = JSON.parse(m.data);
+    settle(data.id, data.error ? new Error(data.error.message) : null, data);
+  };
+  ws.onclose = () => {
+    for (const id of waiting.keys()) settle(id, new Error('DevTools connection closed'));
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const requestId = ++id;
+    const timer = setTimeout(() => settle(requestId, new Error('DevTools did not respond to ' + method)), 15000);
+    waiting.set(requestId, { timer, resolve, reject });
+    try { ws.send(JSON.stringify({ id: requestId, method, params })); }
+    catch (error) { settle(requestId, error); }
+  });
   const evaluate = async (expression, awaitPromise = false) => {
     const r = await send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
     if (r.result && r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text);
@@ -78,11 +102,13 @@ async function cdp(wsUrl) {
   const exe = BROWSERS.find(p => { try { return fs.existsSync(p); } catch { return false; } });
   if (!exe) { console.log('e2e: skipped — no Edge or Chrome found (set JARVIS_BROWSER to its path)'); process.exit(0); }
   if (typeof WebSocket === 'undefined') { console.log('e2e: skipped — needs Node 22+ (built-in WebSocket); this is ' + process.version); process.exit(0); }
-  killLeftoverTestBrowsers();
   const S = await startServer();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-browser-'));
   let browser = null, page = null;
   try {
+    // This suite uses its legacy model fixture. Structured routing is covered
+    // in adaptive-routing-browser.test.js with real validation and stop checks.
+    await S.post('/api/routing/configure', {enabled:false,history:false});
     // Seed settings like a set-up install: no speech, no first-run wizard, Online tools off.
     await S.post('/api/state', { set: { 'jarvis.settings': { tts: false, sound: false, setupDone: true, online: false, wakeWord: 'jarvis' }, 'jarvis.migrated': true } });
     browser = spawn(exe, ['--headless=new', '--remote-debugging-port=0', '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
@@ -91,7 +117,9 @@ async function cdp(wsUrl) {
     for (let i = 0; i < 100 && !port; i++) { await sleep(100); try { port = +fs.readFileSync(portFile, 'utf8').split('\n')[0]; } catch {} }
     if (!port) throw new Error('the browser did not open a DevTools port');
     const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-    page = await cdp(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
+    const target = targets.find(t => t.type === 'page' && t.url === 'about:blank');
+    if (!target) throw Error('The disposable browser did not expose its blank test tab.');
+    page = await cdp(target.webSocketDebuggerUrl);
     await page.send('Runtime.enable');
     // A fake speech recogniser that behaves like Chrome's: starting is asynchronous, only ONE session can run (a new
     // start aborts the running one), stop/abort end it. Tests speak into it with window.__srSay(text, isFinal).
@@ -122,7 +150,7 @@ async function cdp(wsUrl) {
   } finally {
     try { page && page.close(); } catch {}
     killBrowser(browser);
-    killLeftoverTestBrowsers(profile);
+    killProfileBrowsers(profile);
     await S.stop();
     await sleep(500);
     try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
