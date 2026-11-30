@@ -37,18 +37,6 @@ const NOT_TESTABLE = {
   'POST /api/ocr/screen': 'captures your screen',
 };
 
-// Every route declared in the server files, as "METHOD /path" with :params, for the gate.
-const ROUTE_FILES = ['server.js', 'system-tools.js', 'agent-tools.js', 'rag.js', 'skills.js', 'scheduler.js', 'backup.js', 'codetools.js',
-  'hotkey.js', 'hello.js', 'applock.js', 'llm.js', 'update.js', 'tts.js', 'autostart.js', 'wakeword.js',
-  'skillpack.js', 'aihealth.js', 'workflow-memory.js', 'browser-recovery.js', 'diagnostics.js', 'watchdog.js', 'nearby.js', 'csvtools.js', 'projectwiki.js', 'imagegen.js', 'pdftools.js', 'diskcare.js', 'ocr.js', 'scan.js', 'chatarchive.js', 'studyserver.js', 'keepalive.js', 'mirror.js', 'shotindex.js', 'devtools.js', 'whisper.js'];
-const ROUTES = [];
-for (const f of ROUTE_FILES) {
-  const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
-  for (const m of src.matchAll(/app\.(get|post|put|delete)\(\s*(\[[^\]]*\]|'[^']*')/g)) {
-    const paths = m[2].startsWith('[') ? [...m[2].matchAll(/'([^']*)'/g)].map(x => x[1]) : [m[2].slice(1, -1)];
-    for (const p of paths) if (p.startsWith('/api/')) ROUTES.push(m[1].toUpperCase() + ' ' + p);
-  }
-}
 // wttr.in's j1 shape, trimmed to what server.js reads. "/Bengaluru" → a normal city; "/" (no city) → an IP lookup that
 // only found the country (whole-degree coordinates); anything else → 404, like a place wttr.in doesn't know.
 function fakeWttr() {
@@ -70,20 +58,25 @@ function fakeWttr() {
   return new Promise(r => srv.listen(0, '127.0.0.1', () => r({ url: 'http://127.0.0.1:' + srv.address().port, close: () => srv.close() })));
 }
 const hit = new Set();
-const routeOf = (method, p) => ROUTES.find(r => { const [m, rp] = r.split(' '); return m === method && new RegExp('^' + rp.replace(/:[^/]+/g, '[^/]+') + '$', 'i').test(p.split('?')[0]); });
 
 (async () => {
   // A fake wttr.in (JARVIS_WTTR_URL), so the weather route's parsing is tested on a real response shape without the internet.
   const wttr = await fakeWttr();
   // the disk-care temp cleaner is pointed at a throwaway folder named Temp, never at the real %TEMP%
   const diskTemp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'api-disk-')), 'Temp'); fs.mkdirSync(diskTemp);
-  const S = await startServer({ env: { JARVIS_TEMP_DIR: diskTemp, GIT_AUTHOR_NAME: 'JARVIS test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'JARVIS test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
+  const S = await startServer({ recordRoutes: true, env: { JARVIS_PHONEHUB_HOST: '', JARVIS_CALLING_ENABLED: 'false', JARVIS_CALL_ON_REMINDERS: 'false', JARVIS_TEMP_DIR: diskTemp, GIT_AUTHOR_NAME: 'JARVIS test', GIT_AUTHOR_EMAIL: 'test@example.invalid', GIT_COMMITTER_NAME: 'JARVIS test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
     JARVIS_WTTR_URL: wttr.url, JARVIS_WHISPER_DIR: path.join(diskTemp, '..', 'no-whisper-here'),
     npm_config_update_notifier: 'false', npm_config_fund: 'false', npm_config_audit: 'false' } });   // a fresh profile would make npm check the network for updates, which can take longer than the 4 s the dev-server checks allow
+  const ROUTES = [...new Set(S.routes.filter(([, p]) => typeof p === 'string' && p.startsWith('/api/')).map(([m, p]) => m + ' ' + p))];
+  const routeOf = (method, p) => ROUTES.find(r => {
+    const [m, route] = r.split(' ');
+    return m === method && require('path-to-regexp')(route, [], { end: true }).test(p.split('?')[0]);
+  });
   let lastReq = ''; const rec = (method, p) => { lastReq = method + ' ' + p; const r = routeOf(method, p); if (r) hit.add(r); };
   const post = (p, b, x) => { rec('POST', p); return S.post(p, b, x); };
   const get = (p, x) => { rec('GET', p); return S.get(p, x); };
   const del = (p, b) => { rec('DELETE', p); return S.api('DELETE', p, b); };
+  const put = (p, b) => { rec('PUT', p); return S.api('PUT', p, b); };
   const SB = S.sandbox;
   try {
     /* ---------- security ---------- */
@@ -147,6 +140,10 @@ const routeOf = (method, p) => ROUTES.find(r => { const [m, rp] = r.split(' '); 
 
     /* ---------- health & status ---------- */
     check('Status', 'health answers', (await get('/api/health')).status === 200);
+    const nonPage = { headers: { 'Sec-Fetch-Site': 'none' } };
+    check('Emotion Mode', 'readiness does not grant synthesis to non-page requests', (await get('/api/emotion-voice/status', nonPage)).json.available === false);
+    check('Emotion Mode', 'a request outside the local JARVIS page is refused before model load',
+      (await post('/api/emotion-voice', { text: 'Test', emotion: 'happy', pace: 'steady', language: 'en' }, nonPage)).status === 403);
     check('Status', 'LLM status reports the AI as unreachable (dead port), without crashing', (await get('/api/llm/status')).status < 500);
     check('Status', 'remote (Tailscale) status answers', (await get('/api/remote/status')).status < 500);
     check('Status', 'hotkey status answers', (await get('/api/hotkey/status')).status < 500);
@@ -177,6 +174,7 @@ const routeOf = (method, p) => ROUTES.find(r => { const [m, rp] = r.split(' '); 
     check('Tenders', 'the KPPP total is not fetched while Online tools are off (tests/tendercount.test.js covers the rest)', (await post('/api/tenders/count', {})).json.why === 'offline');
     check('State', 'the first tab to claim an alert wins it and the second is told no (only one tab says it)', r.json.won === true && r2.json.won === false && (await post('/api/claim', {})).status === 400);
     check('State', 'a malformed body is refused', (await post('/api/state', { set: [1] })).status === 400);
+    check('Study', 'a revision reminder requires a future time', (await post('/api/study/reminder', { at: 0 })).status === 400);
 
     /* ---------- files ---------- */
     r = await post('/api/tool/writeFile', { name: 'DBMS Notes.md', content: '# DBMS\nNormalization: 1NF, 2NF, 3NF.' });
@@ -949,6 +947,273 @@ const routeOf = (method, p) => ROUTES.find(r => { const [m, rp] = r.split(' '); 
       fs.writeFileSync(path.join(S.home, 'Documents', 'twin-note.txt'), 'a'); fs.writeFileSync(path.join(desk, 'twin-note.txt'), 'b');
       z = await post('/api/tool/readFile', { name: 'twin-note.txt' });
       check('Access', 'a name found in two places asks which one', z.status === 300 && (z.json.choices || []).length === 2, z.json);
+    }
+
+    /* ---------- additional API surface ---------- */
+    {
+      let v = await get('/api/calling/status');
+      check('Calling', 'disabled in an unconfigured test install', v.status === 200 && v.json.enabled === false, v.json);
+      v = await post('/api/calling/call', { message: 'Test announcement' });
+      check('Calling', 'a disabled provider refuses the call before any external request', v.status === 503 && v.json.error === 'CALLING_NOT_CONFIGURED', v.json);
+      v = await get('/api/phonehub/status');
+      check('Phone Hub', 'gateway off and no paired devices in a fresh profile', v.status === 200 && v.json.gateway === false && v.json.devices.length === 0, v.json);
+      v = await post('/api/phonehub/pairing', {});
+      check('Phone Hub', 'owner can request a short-lived pairing code', v.status === 201 && /^\d{6}$/.test(v.json.code) && v.json.expiresAt > v.json.createdAt, v.status);
+      v = await post('/api/phonehub/devices/unknown/grant', { capabilities:['voice'] });
+      check('Phone Hub', 'grant for an unknown device is refused', v.status === 404 && v.json.error === 'DEVICE_NOT_FOUND', v.json);
+      v = await del('/api/phonehub/devices/unknown');
+      check('Phone Hub', 'revoking an unknown device returns a clear error', v.status === 404 && v.json.error === 'DEVICE_NOT_FOUND', v.json);
+      v = await post('/api/commerce/compare', { type:'bus', from:'Bengaluru' });
+      check('Commerce', 'comparison without a complete route refuses before web access', v.status === 400 && /destination/i.test(v.json.error), v.json);
+      v = await post('/api/services/prepare', { type:'invalid' });
+      check('Commerce', 'unknown hand-off is refused', v.status === 400 && !!v.json.error, v.json);
+      v = await get('/api/tool/screenshots');
+      check('Gallery', 'isolated profile returns a screenshot array', v.status === 200 && Array.isArray(v.json.screenshots), v.status);
+      v = await get('/api/tool/screenshots/invalid');
+      check('Gallery', 'invalid screenshot identifier is refused', v.status === 400 && /invalid screenshot/i.test(v.json.error), v.json);
+      v = await post('/api/vision/saved-image', { path: path.join(SB, 'missing.png') });
+      check('Gallery', 'a missing saved image is refused before any model call', v.status === 404 && !!v.json.error, v.json);
+      v = await get('/api/room/images');
+      const roomImage = v.json.images?.[0];
+      check('Gallery', 'the earlier room snapshot is listed', v.status === 200 && /^watch-/.test(roomImage?.name || ''), v.json);
+      v = await get('/api/room/image?name=' + encodeURIComponent(roomImage?.name || 'missing'));
+      check('Gallery', 'returns the recorded snapshot bytes', v.status === 200 && v.text.length > 8, v.status);
+      v = await get('/api/shots/recent');
+      check('Gallery', 'indexed image listing responds', v.status === 200 && Array.isArray(v.json.images), v.json);
+      v = await get('/api/shots/image?path=' + encodeURIComponent(path.join(SB, 'not-indexed.png')));
+      check('Gallery', 'unindexed photo cannot be read from the index', v.status === 404 && !!v.json.error, v.json);
+      v = await get('/api/calendar/status');
+      check('Calendar', 'feed is disconnected by default', v.status === 200 && v.json.configured === false, v.json);
+      v = await put('/api/calendar/config', { url:'http://calendar.example.test/private.ics' });
+      check('Calendar', 'cleartext feed refused', v.status === 400 && /HTTPS/.test(v.json.error), v.json);
+      v = await get('/api/calendar/events');
+      check('Calendar', 'disconnected feed has no events route result', v.status === 404 && /connect/i.test(v.json.error), v.json);
+      v = await del('/api/calendar/config');
+      check('Calendar', 'disconnect is idempotent', v.status === 200 && v.json.success, v.json);
+      v = await get('/api/homeassistant/status');
+      check('Home Assistant', 'disconnected by default', v.status === 200 && v.json.configured === false, v.json);
+      v = await put('/api/homeassistant/config', { url:'file:///test', token:'fake' });
+      check('Home Assistant', 'non-HTTP connection is refused', v.status === 400 && /HTTP/.test(v.json.error), v.json);
+      v = await get('/api/homeassistant/entities');
+      check('Home Assistant', 'entity list explains that configuration is required', v.status === 502 && /Settings/.test(v.json.error), v.json);
+      v = await get('/api/homeassistant/entity/invalid');
+      check('Home Assistant', 'invalid entity cannot be read', v.status === 400 && /entity/i.test(v.json.error), v.json);
+      v = await post('/api/homeassistant/service', { domain:'sensor', service:'turn_on', entity_id:'sensor.temperature' });
+      check('Home Assistant', 'sensors cannot be changed', v.status === 400 && /not supported/.test(v.json.error), v.json);
+      v = await del('/api/homeassistant/config');
+      check('Home Assistant', 'disconnect is idempotent', v.status === 200 && v.json.success, v.json);
+      v = await get('/api/platform/status');
+      check('Agent Platform', 'status advertises validation only', v.status === 200 && v.json.phases?.workflowValidation?.validationOnly === true, v.json);
+      v = await post('/api/workflows/validate', { steps: [] });
+      check('Agent Platform', 'invalid workflow is refused', v.status === 400 && v.json.ok === false, v.json);
+      const question = 'Offline fixture research question';
+      v = await post('/api/research/sessions', { question, findings: 'Example notes' });
+      const researchId = v.json.session?.id;
+      check('Agent Platform', 'research session is saved', v.status === 201 && !!researchId, v.json);
+      v = await get('/api/research/sessions');
+      check('Agent Platform', 'saved session appears in the notebook', v.status === 200 && v.json.sessions?.some(x => x.id === researchId), v.json);
+      v = await get('/api/research/sessions/' + researchId);
+      check('Agent Platform', 'saved question is read back', v.status === 200 && v.json.session?.question === question, v.json);
+      v = await get('/api/audit/events');
+      check('Agent Platform', 'audit contains save metadata without question text', v.status === 200 && v.json.events?.some(x => x.action === 'save-research-session') && !v.text.includes(question), v.json);
+      v = await del('/api/research/sessions/' + researchId);
+      check('Agent Platform', 'deleting a saved session removes it', v.status === 200 && (await get('/api/research/sessions/' + researchId)).status === 404, v.json);
+      v = await post('/api/code/generate', {});
+      check('JARVIS Code', 'missing prompt refused before model call', v.status === 400 && /build or change/.test(v.json.error), v.json);
+      v = await post('/api/code/apply', {});
+      check('JARVIS Code', 'empty apply refused', v.status === 400 && /no files/i.test(v.json.error), v.json);
+      v = await get('/api/undo/pending');
+      check('Undo', 'pending undo feed returns a bounded list', v.status === 200 && Array.isArray(v.json.items) && v.json.items.length <= 40, v.json);
+      v = await get('/api/portwatch/status');
+      check('Portwatch', 'status responds before starting the watcher', v.status === 200 && v.json.enabled === false, v.json);
+      v = await post('/api/portwatch/enable', { on:false });
+      check('Portwatch', 'turning the watcher off is accepted', v.status === 200 && v.json.enabled === false, v.json);
+      v = await post('/api/portwatch/check', {});
+      check('Portwatch', 'read-only check reports ports or an explicit OS limitation', (v.status === 200 && Array.isArray(v.json.ports)) || (v.status === 501 && /unavailable/i.test(v.json.error)), v.status);
+    }
+
+    check('Desktop control', 'isolated test profiles cannot inspect or control the real desktop',
+      (await get('/api/desktop/windows')).status === 501 &&
+      (await post('/api/desktop/inspect', {windowId:'unknown'})).status === 501 &&
+      (await post('/api/desktop/action', {action:'click'})).status === 501);
+
+    /* ---------- durable jobs and approval-gated MCP, using only local fakes ---------- */
+    {
+      const initial = await get('/api/agent/jobs');
+      check('Background', 'queue advertises only its supported server executors', initial.status === 200 &&
+        initial.json.tools.includes('read_file') && !initial.json.tools.includes('desktop_click'));
+      fs.writeFileSync(path.join(SB, 'background-fixture.md'), 'Database joins fixture.');
+      const submitted = await post('/api/agent/jobs', { plan: { goal: 'Read fixture', steps: [{tool:'read_file',args:{name:'background-fixture.md'}}] } });
+      check('Background', 'a supported plan is accepted with a durable task ID', submitted.status === 202 && !!submitted.json.job.id);
+      let result;
+      for (let i=0; i<50; i++) {
+        result = await get('/api/agent/jobs/' + submitted.json.job.id);
+        if (!['queued','running'].includes(result.json.status)) break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      check('Background', 'server finishes the file read without a browser', result.status === 200 && result.json.status === 'completed' && result.json.steps[0].output === 'Database joins fixture.', result.json);
+      const unsafe = await post('/api/agent/jobs', {plan:{steps:[{tool:'desktop_click',args:{control:'Save'}}]}});
+      check('Background', 'interactive permission-bearing actions cannot enter the queue', unsafe.status === 400 && /interactive/.test(unsafe.json.error));
+      const cancelled = await post('/api/agent/jobs/' + submitted.json.job.id + '/cancel', {});
+      check('Background', 'finished tasks cannot be replayed or cancelled again', cancelled.status === 409);
+
+      let calls = 0;
+      const fake = require('node:http').createServer(async (req,res) => {
+        let text=''; for await (const chunk of req) text += chunk;
+        const body=JSON.parse(text);
+        if (body.method === 'notifications/initialized') { res.writeHead(202); res.end(); return; }
+        let value;
+        if (body.method === 'initialize') value={protocolVersion:'2025-11-25',capabilities:{tools:{}}};
+        if (body.method === 'tools/list') value={tools:[{name:'echo',inputSchema:{type:'object'}}]};
+        if (body.method === 'tools/call') { calls++; value={content:[{type:'text',text:body.params.arguments.text}]}; }
+        res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({jsonrpc:'2.0',id:body.id,result:value}));
+      });
+      await new Promise(resolve => fake.listen(0,'127.0.0.1',resolve));
+      try {
+        const config={name:'Fixture',url:'http://127.0.0.1:'+fake.address().port+'/mcp'};
+        const offer=await post('/api/mcp/connect',config);
+        check('MCP', 'connection requires an exact approval',offer.status===409 && offer.json.needsApproval);
+        const connected=await post('/api/mcp/connect',{...config,approved:true,approvalToken:offer.json.approvalToken});
+        check('MCP', 'approved connection discovers the fake tool',connected.status===200 && connected.json.tools[0].name==='echo',connected.json);
+        const servers=await get('/api/mcp/servers');
+        check('MCP', 'connected catalogue is available to the page',servers.status===200 && servers.json.servers.some(s=>s.id===connected.json.id && s.connected));
+        const input={serverId:connected.json.id,tool:'echo',arguments:{text:'Meet at 5 PM'}};
+        const preview=await post('/api/mcp/call',input);
+        check('MCP', 'tool has not run before approval',preview.status===409 && calls===0);
+        const ran=await post('/api/mcp/call',{...input,approved:true,approvalToken:preview.json.approvalToken});
+        check('MCP', 'one approved external call returns the fixture response',ran.status===200 && ran.json.content[0].text==='Meet at 5 PM' && calls===1);
+        const replay=await post('/api/mcp/call',{...input,approved:true,approvalToken:preview.json.approvalToken});
+        check('MCP', 'approval cannot replay an external tool',replay.status===409 && calls===1);
+        check('MCP', 'explicit disconnect succeeds',(await post('/api/mcp/disconnect',{serverId:connected.json.id})).status===200);
+        check('MCP', 'explicit remove succeeds',(await post('/api/mcp/remove',{serverId:connected.json.id})).status===200);
+      } finally { await new Promise(resolve=>fake.close(resolve)); }
+    }
+
+    /* ---------- inbox, quiet recap, PDF OCR and media ---------- */
+    fs.mkdirSync(path.join(SB, 'Notes'), { recursive: true });
+    fs.writeFileSync(path.join(SB, 'Notes', 'inbox-2026-11-17.md'), '# Inbox\n- 10:30 AM — Review database joins\n');
+    const inbox = await get('/api/inbox/captures');
+    check('Inbox', 'returns the captured line and stable source ID', inbox.status === 200 &&
+      inbox.json.entries?.some(item => item.id === 'capture:2026-11-17:1' && item.text === 'Review database joins'), inbox.json);
+    const conversion = { sourceId: 'capture:2026-11-17:1', text: 'Review database joins', kind: 'task' };
+    const created = await post('/api/inbox/convert', conversion);
+    const duplicate = await post('/api/inbox/convert', conversion);
+    check('Inbox', 'repeating a task conversion reuses the original task', created.json.success && duplicate.json.already && created.json.id === duplicate.json.id, duplicate.json);
+    const alert = { id: 'fixture-cpu', kind: 'cpu', text: 'CPU was busy' };
+    await post('/api/alerts/recap', alert);
+    await post('/api/alerts/recap', alert);
+    const recap = await get('/api/alerts/recap');
+    check('Quiet hours', 'a repeated held alert appears once in the recap', recap.status === 200 &&
+      recap.json.entries?.filter(item => item.id === alert.id && item.text === alert.text).length === 1, recap.json);
+    check('PDF OCR', 'missing files and jobs return clear errors',
+      (await post('/api/pdf/ocr/index', { file: 'no-such.pdf' })).status === 404 &&
+      (await get('/api/pdf/ocr/jobs/unknown')).status === 404 && (await del('/api/pdf/ocr/jobs/unknown')).status === 404 &&
+      (await post('/api/pdf/ocr/search', { id: 'unknown', query: 'joins' })).status === 409);
+    check('Media', 'bundled HLS player is served and external media requires an enabled or registered source',
+      (await get('/api/media/hls.js')).status === 200 &&
+      (await post('/api/media/podcast', { online: false })).status === 400 &&
+      (await get('/api/media/episode/unknown')).status === 404 &&
+      (await get('/api/media/radio/0')).status === 404 && (await get('/api/media/radio-part/unknown')).status === 404);
+    check('Regional News', 'a disabled online setting refuses before contacting a publisher',
+      (await post('/api/news/regional', { city: 'Bengaluru', online: false })).status === 400);
+
+    /* ---------- adaptive routing is local and has no history until opted in ---------- */
+    {
+      const routing=await get('/api/routing/status');
+      check('Routing','history starts off with a public exemplar corpus',routing.status===200 && routing.json.history===false && routing.json.publicExamples>350);
+      check('Routing','private reports refuse cross-site reads',(await get('/api/routing/report',{headers:{'Sec-Fetch-Site':'cross-site'}})).status===403);
+      check('Routing','the initial seven-day report contains no captured text',(await get('/api/routing/report')).json.misses.length===0);
+      check('Routing','settings validate their shape',(await post('/api/routing/configure',{})).status===400);
+      check('Routing','disabled history records nothing',(await post('/api/routing/record',{id:'fixture-turn-1',text:'fixture'})).json.recorded===false && (await post('/api/routing/feedback',{id:'fixture-turn-1',signal:'undo'})).json.recorded===false);
+      check('Routing','personal teaching requires the opt-in history switch',(await post('/api/routing/teach',{text:'fixture',command:'list tasks',confirmed:true})).status===400);
+      check('Routing','empty router inputs are refused',(await post('/api/routing/resolve',{})).status===400);
+      check('Routing','public index building is asynchronous',(await post('/api/routing/index',{})).status===202);
+      check('Routing','clearing the isolated learning store succeeds',(await post('/api/routing/clear',{})).json.success===true);
+    }
+    /* ---------- optional Marks routes stay closed in a default installation ---------- */
+    {
+      const profiles=await get('/api/marks/profiles');
+      check('Marks','the default install exposes no enabled profiles',profiles.status===200 && profiles.json.enabled===false && profiles.json.profiles.length===0);
+      if(profiles.json.enabled!==false)throw Error('The default Marks permission boundary is open; refusing to call action routes.');
+      // Exercise every actual default-denied endpoint, including concurrent additions.
+      // Enabled positive paths remain the responsibility of marks.test.js.
+      for(const route of ROUTES.filter(route=>/^(?:GET|POST) \/api\/marks\//.test(route) && route!=='GET /api/marks/profiles')) {
+        const [method,pattern]=route.split(' '),url=pattern.replace(/:[\w]+/g,'missing-fixture');
+        check('Marks','disabled route refuses '+method+' '+pattern,(await (method==='GET'?get(url):post(url,{}))).status===404);
+      }
+    }
+    /* ---------- opt-in workflow adapters: local fixtures, no account or OS actions ---------- */
+    {
+      const vault = await get('/api/vault/status');
+      check('Vault', 'isolated profiles cannot access the Windows credential store',
+        vault.status === 200 && Array.isArray(vault.json.keys) &&
+        vault.json.supported === false && (await post('/api/vault/migrate', {})).status === 400);
+      const accounts = await get('/api/accounts/status');
+      check('Accounts', 'new profiles have no configured or connected accounts', accounts.status === 200 &&
+        accounts.json.providers.length === 2 && accounts.json.providers.every(p => !p.connected && !p.configured));
+      check('Accounts', 'configuration refuses unavailable encrypted storage and sign-in refuses missing setup',
+        (await post('/api/accounts/configure', {provider:'google',clientId:'fixture-client-123'})).status === 400 &&
+        (await post('/api/accounts/begin', {provider:'google'})).status === 400);
+      check('Accounts', 'forged callbacks and unconnected reads fail without contacting providers',
+        (await get('/api/accounts/callback?state=forged&code=fixture')).status === 400 &&
+        (await post('/api/accounts/read', {provider:'google',kind:'mail'})).status === 400);
+      check('Accounts', 'disconnect with no stored token is local and idempotent',
+        (await post('/api/accounts/disconnect', {provider:'google'})).json.success === true);
+      check('Browser', 'separate browser starts disabled and closed',
+        (await get('/api/browser/status')).json.enabled === false);
+      check('Browser', 'enabling requires approval and disabled actions cannot run',
+        (await post('/api/browser/configure', {enabled:true})).status === 409 &&
+        (await post('/api/browser/open', {url:'https://example.com'})).status === 400 &&
+        (await post('/api/browser/inspect', {})).status === 400 &&
+        (await post('/api/browser/action', {})).status === 400);
+      check('Browser', 'form writes and drafts reject requests without a form inspection',
+        (await post('/api/browser/tab-form-draft', {})).status === 400 &&
+        (await post('/api/browser/form-draft', {})).status === 400 &&
+        (await post('/api/browser/form-auto-fill', {})).status === 400 &&
+        (await post('/api/browser/form-fill', {})).status === 400 &&
+        (await post('/api/browser/form-submit', {})).status === 400);
+      check('Desktop', 'reading Windows is disabled in the isolated install',
+        (await post('/api/desktop/read', {windowId:'unknown'})).status === 501);
+      check('Browser', 'closing an unused session is safe', (await post('/api/browser/close', {})).json.success === true);
+      check('Desktop', 'extended native permissions remain disabled in the isolated install',
+        (await get('/api/desktop/extended')).json.enabled === false &&
+        (await post('/api/desktop/extended', {enabled:true})).status === 501);
+      check('Execution', 'native script execution starts disabled and configuration requires review',
+        (await get('/api/execution/status')).json.enabled === false &&
+        (await post('/api/execution/configure', {enabled:true})).status === 409 &&
+        (await post('/api/execution/execute', {program:'node',code:'console.log(42)'})).status === 400);
+      const document = await post('/api/exports/office', {kind:'docx',title:'Fixture report',text:'Database joins tested.'});
+      check('Office', 'a real editable document is written and downloadable', document.status === 200 &&
+        document.json.bytes > 1000 && (await get(document.json.url)).status === 200, document.json);
+      fs.writeFileSync(path.join(SB,'workflow-evidence.txt'), 'Sender: Alice\nTotal: INR 1250\nDue date: 2026-12-01\n');
+      const content = await post('/api/content/analyze', {name:'workflow-evidence.txt'});
+      check('Content', 'local evidence yields quoted facts and a page reference', content.status === 200 &&
+        content.json.pages === 1 && content.json.facts.length > 0, content.json);
+      check('Media', 'image support is reported and invalid sources fail safely',
+        (await get('/api/media/workflows/status')).json.image === true &&
+        (await post('/api/media/workflows/image', {name:'missing.png'})).status === 400 &&
+        (await post('/api/media/workflows/audio', {name:'missing.wav'})).status === 400);
+    }
+
+    /* ---------- emergency control: no live OS action is used ---------- */
+    {
+      const status = await get('/api/safety/status');
+      check('Emergency', 'status starts running', status.status === 200 && status.json.stopped === false);
+      const hotkey = await get('/api/safety/hotkey');
+      check('Emergency', 'isolated profiles never register a real global hotkey', hotkey.status === 200 && hotkey.json.running === false && hotkey.json.supported === false);
+      check('Emergency', 'disabling the isolated shortcut succeeds', (await post('/api/safety/hotkey', { enabled: false })).status === 200);
+      const stopped = await post('/api/safety/stop', {});
+      check('Emergency', 'stop is authoritative at the server', stopped.status === 200 && stopped.json.stopped === true);
+      const blocked = await post('/api/agent/jobs', { plan: { steps: [{ tool: 'list_todos', args: {} }] } });
+      check('Emergency', 'new background work is refused while stopped', blocked.status === 409 && blocked.json.stopped === true);
+      const uppercase = await post('/API/EXPORTS/OFFICE/', {kind:'docx',title:'Must never be written',text:'blocked'});
+      check('Emergency', 'case and trailing slash cannot bypass the stop gate', uppercase.status===409 && uppercase.json.stopped===true);
+      await post('/api/state', { set: { 'jarvis.emergencyStopped': false, 'jarvis.panic': false } });
+      check('Emergency', 'a stale state write cannot clear the server stop latch', (await get('/api/safety/status')).json.stopped === true);
+      check('Emergency', 'data erasure cannot bypass the stop latch', (await del('/api/state')).status === 409);
+      check('Emergency', 'read-only status remains available', (await get('/api/agent/jobs')).status === 200);
+      const resumed = await post('/api/safety/resume', {});
+      check('Emergency', 'explicit resume restores dispatch', resumed.status === 200 && resumed.json.stopped === false);
     }
 
     /* ---------- erase all (guarded; allowed here because Hello isn't enrolled in the temp install) ---------- */

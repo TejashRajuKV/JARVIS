@@ -278,17 +278,37 @@
   { const c0 = calls.length; r = await say('close discord', { source: 'voice', confirm: 'yes' });
     check('Voice parity', 'a spoken "close discord" runs the same tool as a typed one after YES', calls.slice(c0).some(c => c.endpoint === '/tool/closeApplication' && c.data.app === 'discord'), r.text); }
   {   // private content only goes to an online model after a yes (one yes per kind until reload); a local model never asks
-    const m0 = llm.model; cloudAllowed.clear();
-    llm.model = 'qwen3.5:4b'; const localOk = await confirmCloud('clipboard');
-    llm.model = 'openai::gpt-x';
-    const p1 = confirmCloud('clipboard'); await sleepMs(250); const card1 = freshMsgs().map(m => m.innerText).join(' '); answerCards('no'); const no1 = await p1;
-    const p2 = confirmCloud('clipboard'); await sleepMs(250); answerCards('yes'); const yes2 = await p2;
-    const t0 = Date.now(); const again = await confirmCloud('clipboard'); const quick = Date.now() - t0 < 100;
-    const p3 = confirmCloud('screen'); await sleepMs(250); const card3 = freshMsgs().map(m => m.innerText).join(' '); answerCards('no'); const no3 = await p3;
-    llm.model = m0; cloudAllowed.clear(); busy = false; idleState();      // the cards were asked outside a chat turn, which leaves busy set
-    check('Privacy', 'a local model sends without asking', localOk === true);
-    check('Privacy', 'an online model asks before it gets your clipboard, naming the provider; "no" sends nothing', no1 === false && /openai/i.test(card1) && /text you copied/.test(card1), card1);
-    check('Privacy', '"yes" allows that kind for the rest of the page session, but another kind (the screen) asks again and can be refused', yes2 === true && again === true && quick && no3 === false && /your screen/.test(card3), [yes2, again, quick, no3]);
+    const modelProperty = Object.getOwnPropertyDescriptor(llm, 'model');
+    let fixtureModel = 'qwen3.5:4b';
+    // Background model discovery must not change the provider during this scenario.
+    Object.defineProperty(llm, 'model', {configurable:true, get:()=>fixtureModel, set:()=>{}});
+    cloudAllowed.clear();
+    try {
+      const localOk = await confirmCloud('clipboard');
+      fixtureModel = 'openai::gpt-x';
+      async function decide(kind, answer) {
+        const pending = confirmCloud(kind);
+        const ready = await waitUntil(() => freshMsgs().some(message => message.querySelector('.confirmRow:not(.done) button.danger')));
+        if (!ready) throw Error('The fixture did not show the ' + kind + ' approval card.');
+        const card = freshMsgs().at(-1)?.innerText || '';
+        answerCards(answer);
+        return {card, accepted:await pending};
+      }
+      const refused = await decide('clipboard','no');
+      const accepted = await decide('clipboard','yes');
+      const again = await confirmCloud('clipboard');
+      const screen = await decide('screen','no');
+      check('Privacy', 'a local model sends without asking', localOk === true);
+      check('Privacy', 'an online model asks before it gets your clipboard, naming the provider; "no" sends nothing',
+        refused.accepted === false && /openai/i.test(refused.card) && /text you copied/.test(refused.card), refused);
+      check('Privacy', '"yes" allows that kind for the rest of the page session, but another kind (the screen) asks again and can be refused',
+        accepted.accepted === true && again === true && screen.accepted === false && /your screen/.test(screen.card), {accepted,again,screen});
+    } finally {
+      Object.defineProperty(llm, 'model', modelProperty);
+      cloudAllowed.clear();
+      busy = false;
+      idleState();
+    }
   }
   {   // how long the page waits for a call: quick local actions 3 minutes, anything that runs the AI or walks folders 15
     const quick = ['/tool/openApplication', '/sys/volume', '/tool/readFile', '/shots/status', '/keepalive/status', '/mirror/status'].every(e => callTimeoutMs(e) === 180000);
@@ -382,8 +402,8 @@
     check('Reload', 'a session whose time ran out while the page was closed is NOT revived', restoreFocus() === false && focus === null && store.get('jarvis.focusState', null) === null);
     const r1 = Routines.create('e2e queue one', ['what is the date']), r2 = Routines.create('e2e queue two', ['what time is it']);
     const msgs0 = document.querySelectorAll('#messages .msg').length;
-    Routines.runById(r1.id); Routines.runById(r2.id); Routines.runById(r2.id);
-    check('Routines', 'a second routine due while one is running waits in line (once, not dropped, not doubled)', Routines.waiting.length === 1 && Routines.waiting[0] === r2.id, Routines.waiting);
+    Routines.runById(r1.id); Routines.runById(r2.id, true); Routines.runById(r2.id, true);
+    check('Routines', 'a second scheduled routine waits once and retains its scheduled flag', Routines.waiting.length === 1 && Routines.waiting[0].id === r2.id && Routines.waiting[0].scheduled === true, Routines.waiting);
     check('Routines', '…and then both ran, one after the other', await waitUntil(() => Routines.waiting.length === 0 && /Today is/.test(document.querySelector('#messages').innerText) && [...document.querySelectorAll('#messages .msg')].length >= msgs0 + 2, 20000));
     Routines.remove(r1); Routines.remove(r2);
   }
@@ -531,7 +551,9 @@
   for (const phrase of ["don't lock the screen", 'never open chrome', "don't turn off the laptop", "don't set a timer for 5 minutes", "no, don't close it"]) {
     const nCalls = calls.length, nTimers = timers.length;
     r = await say(phrase);
-    check('Negation', '"' + phrase + '" does nothing (no tool called, no timer) and says so', /won.t/.test(r.text || '') && calls.length === nCalls && timers.length === nTimers, r.text);
+    check('Negation', '"' + phrase + '" does nothing (no tool called, no timer) and says so',
+      /won.t/.test(r.text || '') && calls.length === nCalls && timers.length === nTimers,
+      { reply:r.text, calls:calls.slice(nCalls).map(call=>call.endpoint), beforeTimers:nTimers, afterTimers:timers.length });
   }
   r = await say('turn off bluetooth');
   check('Laptop', 'switch Bluetooth off', called('/sys/radio', d => d.kind === 'bluetooth' && d.state === 'off'), r.text);
@@ -828,6 +850,49 @@
     await Skills.loadPacks(); SkillRouter.reset(); script = ['Sure. Paste the function and I will look for bugs.'];
     r = await say('please review my code and point out any bugs in the function', { limit: 12000 });
     check('Skills', 'a message that fits a skill gets a "USE THE CODE-REVIEW SKILL" button under the answer, and the answer itself is not delayed', has(r, /USE THE CODE-REVIEW SKILL/) && has(r, /look for bugs/), r.text);
+    // Use the normal speech queue with local audio and device playback stubbed.
+    await idle(8000);
+    const chatFetch = window.fetch, RealAudio = window.Audio, emotionCalls = [];
+    let played = 0, voiceOutcome = 'wav', interrupted = false;
+    window.Audio = class {
+      play() { this.paused = false; played++; setTimeout(() => this.onended?.(), 30); return Promise.resolve(); }
+      pause() { this.paused = true; this.onpause?.(); }
+    };
+    window.fetch = (url, opts) => {
+      if (!String(url).endsWith('/emotion-voice')) return chatFetch(url, opts);
+      emotionCalls.push(JSON.parse(opts.body));
+      if (voiceOutcome === 'hold') return new Promise((resolve, reject) => {
+        opts.signal.addEventListener('abort', () => { interrupted = true; reject(opts.signal.reason); }, { once: true });
+      });
+      return Promise.resolve(voiceOutcome === 'wav' ? new Response(new Blob(['wav'], { type: 'audio/wav' }))
+        : new Response(null, { status: 503 }));
+    };
+    try {
+      await speak('Good morning.');
+      check('Emotion Mode', 'a fresh page uses standard speech with no Rumik request', !settings.emotionMode && emotionCalls.length === 0);
+      await handleUser('turn on emotion mode', 'voice');
+      await idle(8000);
+      const tone = document.getElementById('emotionTone'), pace = document.getElementById('emotionPace');
+      tone.value = 'happy'; tone.dispatchEvent(new Event('change'));
+      pace.value = 'slow'; pace.dispatchEvent(new Event('change'));
+      await speak('வணக்கம்!');
+      check('Emotion Mode', 'voice enables the UI and Tamil uses manual controls through the shared audio queue',
+        document.getElementById('emotionModeToggle').getAttribute('aria-checked') === 'true' &&
+        emotionCalls[0]?.language === 'ta' && emotionCalls[0]?.emotion === 'happy' && emotionCalls[0]?.pace === 'slow' && played === 1, emotionCalls);
+      voiceOutcome = 'error';
+      const beforeFallback = spoken.length;
+      await speak('Use the standard voice for this reply.');
+      check('Emotion Mode', 'synthesis failure falls back to the existing voice', spoken.length === beforeFallback + 1, spoken.at(-1));
+      voiceOutcome = 'hold';
+      const pendingSpeech = speak('Stop this pending voice.');
+      await handleUser('turn off emotion mode', 'voice');
+      await pendingSpeech;
+      check('Emotion Mode', 'voice disable cancels synthesis and disables manual controls', interrupted && !settings.emotionMode && tone.disabled);
+    } finally {
+      setEmotionMode(false);
+      window.fetch = chatFetch;
+      window.Audio = RealAudio;
+    }
     settings.tts = false; speechSynthesis.speak = realSpeak; speechSynthesis.cancel = realCancel;
     // archive: what was said above is saved, searchable, and can be erased
     await Extras.archiveFlush();

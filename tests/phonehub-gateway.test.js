@@ -57,7 +57,9 @@ async function call(handler, options) {
   const handler = createPhoneHubRequestHandler({
     auth, host: '192.168.1.10', port: DEFAULT_PORT,
     getStatus: async () => ({ battery: 87 }),
-    getNotifications: async () => [{ id: 'n1', title: 'Build complete' }]
+    getNotifications: async () => [{ id: 'n1', title: 'Build complete' }],
+    getMarksStatus: async () => ({ available: true, tasks: [{ id: '00000000-0000-0000-0000-000000000001', status: 'completed' }] }),
+    getMarksReport: async id => id.endsWith('1') ? { report: 'Owner-reviewed report' } : null,
   });
   let res = await call(handler, { encrypted: false, url: '/health' });
   check('plaintext requests are rejected even if handler is mis-mounted', () => assert.equal(res.statusCode, 426));
@@ -100,6 +102,21 @@ async function call(handler, options) {
     assert.equal(res.statusCode, 200);
     assert.deepEqual(res.json().data, [{ id: 'n1', title: 'Build complete' }]);
   });
+  const marksGet = (url, nonce) => call(handler, { url, headers: { authorization: 'Bearer ' + paired.token, 'x-jarvis-nonce': 'gateway_marks_' + nonce } });
+  res = await marksGet('/v1/marks', 'ungranted');
+  check('Marks access is excluded from pairing defaults', () => assert.equal(res.statusCode, 403));
+  auth.grant(paired.device.id, ['status', 'notifications', 'marks.read']);
+  res = await marksGet('/v1/status', 'status');
+  check('status advertises Marks to a granted device only', () => assert.equal(res.json().data.marksAvailable, true));
+  res = await marksGet('/v1/marks', 'granted');
+  check('a granted device can read Marks task status', () => assert.equal(res.json().data.tasks[0].status, 'completed'));
+  res = await marksGet('/v1/marks/reports/00000000-0000-0000-0000-000000000001', 'reviewed');
+  check('a granted device can read an explicitly shared report', () => assert.equal(res.json().data.report, 'Owner-reviewed report'));
+  res = await marksGet('/v1/marks/reports/00000000-0000-0000-0000-000000000002', 'unshared');
+  check('unshared Marks reports return 404', () => assert.equal(res.statusCode, 404));
+  auth.grant(paired.device.id, ['status', 'notifications']);
+  res = await marksGet('/v1/marks', 'revoked');
+  check('removing the Marks grant applies to the next request', () => assert.equal(res.statusCode, 403));
   res = await call(handler, { method: 'POST', url: '/v1/pair', headers: { 'content-type': 'application/json' }, body: '{invalid json' });
   check('malformed JSON receives a 400 error', () => assert.equal(res.statusCode, 400));
   res = await call(createPhoneHubRequestHandler({ auth, host: '192.168.1.10', maxBodyBytes: 32 }), {
@@ -114,13 +131,51 @@ async function call(handler, options) {
     assert.match(gatewaySource, /text.event-stream/);
     assert.match(gatewaySource, /req\.on\('close', close\)/);
   });
-  check('gateway exposes voice and call endpoints only behind explicit capabilities', () => {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'phonehub-gateway.js'), 'utf8');
-    assert.match(source, /VOICE_ROUTE/);
-    assert.match(source, /auth\.authorize\(\{ token: tokenMatch \? tokenMatch\[1\] : '', nonce \}, 'voice'\)/);
-    assert.match(source, /auth\.authorize\(\{ token: tokenMatch \? tokenMatch\[1\] : '', nonce \}, 'calls'\)/);
-    assert.match(source, /CALL_RATE_LIMITED/);
-    assert.match(source, /CALLING_NOT_CONFIGURED/);
+  let nonce = 0, providerError = null;
+  const providerMessages = [];
+  const scoped = createPhoneHubRequestHandler({ auth, host: '192.168.1.10',
+    respondToVoice: async text => 'Heard: ' + text,
+    makeCall: async ({ message }) => {
+      if (providerError) throw Object.assign(new Error(providerError), { code:providerError });
+      providerMessages.push(message); return { status:'queued' };
+    }
+  });
+  const scopedPost = (url, body) => call(scoped, { method:'POST', url, body, headers:{
+    'content-type':'application/json', authorization:'Bearer ' + paired.token, 'x-jarvis-nonce':'scoped_test_nonce_' + ++nonce
+  } });
+  const voice = '/v1/voice/respond', announcement = '/v1/call';
+  res = await scopedPost(voice, {text:'Test phrase'});
+  const noCall = await scopedPost(announcement, {message:'Test announcement'});
+  check('a newly paired device receives neither voice nor call permission', () => {
+    assert.equal(res.statusCode, 403);
+    assert.equal(noCall.statusCode, 403);
+    assert.deepEqual(providerMessages, []);
+  });
+  auth.grant(paired.device.id, ['voice']);
+  res = await scopedPost(voice, {text:'Test phrase'});
+  const stillNoCall = await scopedPost(announcement, {message:'Test announcement'});
+  check('voice permission returns a reply but cannot place a call', () => {
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().reply, 'Heard: Test phrase');
+    assert.equal(stillNoCall.statusCode, 403);
+  });
+  auth.grant(paired.device.id, ['calls']);
+  res = await scopedPost(announcement, {message:'Meet at 5 PM, room\u0000 12.'});
+  const noVoice = await scopedPost(voice, {text:'Test phrase'});
+  check('calls permission forwards the full announcement after stripping controls, without enabling voice', () => {
+    assert.equal(res.statusCode, 202);
+    assert.equal(noVoice.statusCode, 403);
+    assert.deepEqual(providerMessages, ['Meet at 5 PM, room 12.']);
+  });
+  providerError = 'CALL_RATE_LIMITED';
+  res = await scopedPost(announcement, {message:'Test announcement'});
+  check('call rate limitation is reported as 429', () => {
+    assert.equal(res.statusCode, 429); assert.equal(res.json().error, 'CALL_RATE_LIMITED');
+  });
+  providerError = 'CALLING_NOT_CONFIGURED';
+  res = await scopedPost(announcement, {message:'Test announcement'});
+  check('unconfigured calling provider is reported as 503', () => {
+    assert.equal(res.statusCode, 503); assert.equal(res.json().error, 'CALLING_NOT_CONFIGURED');
   });
   console.log('phonehub-gateway: ' + total + ' checks passed');
 })().catch(() => { process.exitCode = 1; });

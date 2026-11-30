@@ -15,6 +15,7 @@ const CASES = [
   ['find bus tickets from Bengaluru to Hyderabad tomorrow', 'COMMERCE_COMPARE'],
   ['what is the cheapest laptop under 50000 on Amazon and Flipkart', 'COMMERCE_COMPARE'],
   // core commands
+  ['Would you mind setting the laptop volume to 30?', 'VOLUME_SET'],
   ['yo can u fire up crome pls', 'OPEN_APPLICATION'], ['ogoen YouTube', 'OPEN_APPLICATION'], ['ogone youtube', 'OPEN_APPLICATION'], ['opne youtube', 'OPEN_APPLICATION'], ['hey jarvis open spotfy', 'OPEN_APPLICATION'], ['close it', 'CONTEXT_CLOSE'],
   ["how's my battery doing", 'SYS_BATTERY'], ["what's thirty times 12", 'CALCULATE'], ['set a timer for half a minute', 'SET_TIMER'],
   ['remind me to call mom at 6pm', 'REMIND'], ['remind me every day at 9pm to revise', 'REMIND'], ['add milk to my shopping list', 'ADD_TODO'],
@@ -22,17 +23,20 @@ const CASES = [
   ['add class OS on monday at 10am', 'ADD_CLASS'], ['whats my next class', 'NEXT_CLASS'], ['start a focus session', 'FOCUS_START'],
   ['255 to binary', 'BASE_CONVERT'], ['1.5 gb to mb', 'DATA_SIZE'], ['100 f to c', 'UNIT_CONVERT'], ['12 xor 7', 'BITWISE'],
   ['play lofi beats on youtube', 'YOUTUBE'],
-  ['open WhatsApp', 'OPEN_SITE'], ['open BookMyShow', 'OPEN_SITE'], ['open redBus', 'OPEN_SITE'], ['open IRCTC', 'OPEN_SITE'], ['open amazon.com', 'OPEN_URL'], ['OPEN SIH 2026 PROBLEM STATEMENTS', 'OPEN_WEB'],
+  ['open WhatsApp', 'OPEN_APPLICATION'], ['open WhatsApp Web', 'OPEN_APPLICATION'], ['open BookMyShow', 'OPEN_APPLICATION'], ['open redBus', 'OPEN_APPLICATION'], ['open IRCTC', 'OPEN_APPLICATION'], ['open amazon.com', 'OPEN_URL'], ['OPEN SIH 2026 PROBLEM STATEMENTS', 'OPEN_WEB'],
   ['search stack overflow for segfault', 'SITE_SEARCH'], ['whats the weather in bangalore', 'WEATHER'], ['what is the weather in manali', 'WEATHER'],
   ['open', 'ASK_WHAT'], ['launch', 'ASK_WHAT'], ['what is the weather like on mars', 'CONVERSATION'], ['temperature of the sun', 'CONVERSATION'],
   ['how is the climate in mysore today', 'WEATHER'], ['hows it outside', 'WEATHER'], ['what is climate change', 'CONVERSATION'], ['explain the climate of india', 'CONVERSATION'], ['what is a deadlock', 'CONVERSATION'],
   ['take a note: revise trees', 'NOTE_APPEND'], ['list my files', 'LIST_FILES'], ['lock the screen', 'SYS_LOCK'], ["what's my ip", 'SYS_NETWORK'],
+  ['read task-result.md', 'READ_FILE'], ['show weather.txt', 'READ_FILE'], ['display my task list.md', 'READ_FILE'],
   ['check whether DSA sprint folder exists', 'CHECK_EXISTS'], ['does the notes file exist', 'CHECK_EXISTS'], ['is there a folder called dsa', 'CHECK_EXISTS'],
   ['do I have a file called bfs.py', 'CHECK_EXISTS'], ['check off milk', 'DONE_TODO'], ['mark 2 as done', 'DONE_TODO'],
   ['git status', 'GIT_STATUS'], ['is port 3000 free', 'CHECK_PORT'], ['give me my briefing', 'BRIEFING'], ['volume up', 'VOLUME_UP'],
   ['mute', 'VOLUME_MUTE'], ['next song', 'MEDIA_NEXT'], ['take a screenshot', 'SCREENSHOT'], ['show desktop', 'SHOW_DESKTOP'],
   ['save that code as bfs.py', 'SAVE_CODE'], ['run bfs.py', 'RUN_FILE'], ['open it in vs code', 'OPEN_IN_EDITOR'], ['upcoming contests', 'CONTESTS'],
   ['make flashcards on normalization', 'FLASH_MAKE'], ['plan my day', 'PLAN_DAY'], ['block distractions', 'BLOCK_DISTRACTIONS'],
+  // suit up — the whole study scene in one command (distinct from the "study mode" routine)
+  ['suit up', 'SUIT_UP'], ['suit up for 25 minutes on dbms with music', 'SUIT_UP'], ['gear me up, jarvis', 'SUIT_UP'],
   ['HI JARVIS ARE YOU THERE', 'PRESENCE'], ['jarvis?', 'PRESENCE'], ['good job', 'PRAISE'], ["i'm home", 'HOME'], ['thanks jarvis', 'THANKS'],
   // "lock jarvis" is JARVIS's own lock; the Windows screen lock keeps its phrases
   ['lock jarvis', 'LOCK_JARVIS'], ['lock yourself', 'LOCK_JARVIS'], ['lock the app', 'LOCK_JARVIS'], ['secure jarvis', 'LOCK_JARVIS'],
@@ -192,11 +196,45 @@ for (const [text, lang, want] of ROMAN) {
 // "who is odu" may be flagged at the loose threshold, but it is not a command, so handleUser ignores it (it needs score ≥ 3 then).
 for (const text of NOT_ROMAN) if (NLU.romanLang(text, 3)) { fail++; console.log(`FAIL  ${text.padEnd(62)} wrongly read as Telugu/Kannada`); }
 
-const followOpen = NLU.classify(NLU.normalize('open it', 'jarvis'), { lastIntent: 'OPEN_SITE', lastCmd: { text: 'open YouTube', t: Date.now() } });
-if (followOpen.intent !== 'OPEN_SITE' || !followOpen.contextResolved) { fail++; console.log('FAIL  [context] open it should resolve to the last successful navigation'); }
+const followOpen = NLU.classify(NLU.normalize('open it', 'jarvis'), { lastIntent: 'OPEN_APPLICATION', lastCmd: { text: 'open YouTube', t: Date.now() } });
+if (followOpen.intent !== 'OPEN_APPLICATION' || !followOpen.contextResolved || NLU.findSite(followOpen.text)?.n !== 'YouTube') { fail++; console.log('FAIL  [context] open it should resolve to the last successful navigation'); }
 const repeatRisk = NLU.classify(NLU.normalize('do that again', 'jarvis'), { lastIntent: 'DELETE_FILE', lastCmd: { text: 'delete report.pdf', t: Date.now() } });
 if (repeatRisk.intent === 'DELETE_FILE') { fail++; console.log('FAIL  [context] repeating a destructive command must not be inferred'); }
 
-const total = CASES.length + 2 + ROMAN.length + NOT_ROMAN.length + NEGATION_CASES.length + FUZZY_STRENGTHEN_CASES.length;
-console.log(`${total - fail}/${total} passed`);
-process.exit(fail ? 1 : 0);
+const navigation = [
+  ['open WhatsApp', '/tool/openApplication', 'whatsapp'],
+  ['open WhatsApp Web', '/tool/openUrl', 'https://web.whatsapp.com'],
+  ['open whatsapp in my browser', '/tool/openUrl', 'https://web.whatsapp.com'],
+  ['open whatsapp desktop', '/tool/openApplication', 'whatsapp'],
+  ['open BookMyShow', '/tool/openUrl', 'https://in.bookmyshow.com/explore/movies'],
+  ['open redBus', '/tool/openUrl', 'https://www.redbus.in'],
+  ['open IRCTC', '/tool/openUrl', 'https://www.irctc.co.in'],
+  ['open it', '/tool/openUrl', 'https://www.youtube.com']
+];
+
+(async () => {
+  const vm = require('node:vm');
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const calls = [];
+  let dispatch;
+  const box = vm.createContext({
+    NLU, ToolHandlers: {add: (name, handler) => { dispatch = handler; }},
+    callTool: (endpoint, data) => { calls.push([endpoint, data.url || data.app]); return {success: true}; },
+    toolStep() {}, Undo: {push() {}}, ctx: {}, pick: options => options[0]
+  });
+  const script = read('script.js');
+  vm.runInContext(script.slice(script.indexOf('async function openSite('), script.indexOf('function enableOnlineAction(')), box);
+  vm.runInContext(read('tools/apps.js'), box);
+  for (const [input, endpoint, target] of navigation) {
+    calls.length = 0;
+    const p = input === 'open it' ? followOpen : NLU.classify(NLU.normalize(input, 'jarvis'), {});
+    await dispatch(p, input, p.text, p.args || {});
+    if (calls.length !== 1 || calls[0][0] !== endpoint || calls[0][1] !== target) {
+      fail++;
+      console.log('FAIL  [dispatch] ' + input + ' expected ' + endpoint + ' ' + target + ', got ' + JSON.stringify(calls));
+    }
+  }
+  const total = CASES.length + 2 + ROMAN.length + NOT_ROMAN.length + NEGATION_CASES.length + FUZZY_STRENGTHEN_CASES.length + navigation.length;
+  console.log(`${total - fail}/${total} passed`);
+  process.exitCode = fail ? 1 : 0;
+})().catch(error => { console.error(error); process.exitCode = 1; });

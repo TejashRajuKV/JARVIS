@@ -43,7 +43,7 @@ const Decider = (() => {
     const freshWords = machine ? [] : words(FRESH, s).filter(w => !(local && /^(?:latest|current|recent|previous|last|now)$/i.test(w) && new RegExp('\\b' + w + '\\s+(?:\\w+\\s+)?(?:file|folder|project|code|notes?|version of my)', 'i').test(s)));
     const sourceWords = words(SOURCE, s);
     return {
-      action: !!(c.intent && c.intent !== 'CONVERSATION' && (c.confidence || 0) >= 0.85 && !c.implicitSearch),
+      action: !!(c.intent && c.intent !== 'CONVERSATION' && (c.confidence || 0) >= (typeof NLU !== 'undefined' ? NLU.FAST_PATH_CONFIDENCE : 0.85) && !c.implicitSearch),
       fresh: freshWords.length > 0, source: sourceWords.length > 0, local, reasoning: REASON.test(s), question: QUESTION.test(s),
       // a kind of place + "near…" — or + "in/at/to <somewhere>" when it's a request ("best cafes in indiranagar"), not a
       // statement ("i am at the park")
@@ -171,11 +171,20 @@ const Decider = (() => {
   };
   function decideWithPolicy(sig, env) {
     const d = decide(sig, env);
+    const evidence=env?.intentEvidence?.[sig.intent];
+    d.priorConfidence=d.confidence;
+    if(evidence){
+      const enough=Number.isInteger(evidence.labeled)&&evidence.labeled>=8;
+      const reliability=enough&&Number.isFinite(evidence.reliability)?Math.max(0,Math.min(1,evidence.reliability)):null;
+      if(reliability!==null)d.confidence=Math.min(d.confidence,reliability);
+      d.confidenceBasis={source:reliability===null?'rule prior; insufficient reviewed labels':'review-feedback estimate',reviewedLabels:evidence.labeled||0,reliability};
+      d.intentThreshold=Math.max(.85,Math.min(.98,Number(evidence.threshold)||.85));
+    }
     const conflict = !!((sig.local && (sig.fresh || sig.source)) ||
       (sig.place && sig.action) || (sig.machine && sig.fresh) ||
       (sig.source && sig.machine));
     d.policy = POLICY[d.route] || { provider: 'local_model', needsOnline: false, needsModel: true, fallback: 'ask the user to rephrase' };
-    d.needsReview = conflict || d.confidence < 0.8;
+    d.needsReview = conflict || d.confidence < 0.8 || !!(d.intentThreshold && Math.min(sig.ruleConfidence||0,d.confidence)<d.intentThreshold);
     // a known command worded as a question about your own things ("…the latest … in my project"):
     // the page asks before running it when the command changes something
     d.actionConflict = !!(sig.action && sig.fresh && (sig.local || sig.machine));

@@ -1,6 +1,7 @@
 'use strict';
 /* JARVIS natural-language layer: normalize → classify (rules + fuzzy) → args. */
 const NLU = (() => {
+  const FAST_PATH_CONFIDENCE = 0.85;
   /* ---------- catalogues ---------- */
   const APPS = [
     { k: 'chrome', n: 'Google Chrome', names: ['chrome', 'google chrome'] },
@@ -123,6 +124,9 @@ const NLU = (() => {
     s = s.replace(new RegExp(`\\b(${tensRe})\\b`, 'g'), (_, t) => String(TENS[t]));
     s = s.replace(new RegExp(`\\b(${onesRe})\\b(?!-)`, 'g'), (_, o) => String(NUMW[o]));
     s = s.replace(/\b(\d+) hundred\b/g, (_, n) => String(+n * 100));
+    s = s.replace(/\b(\d+) and (?:a |one |1 )?half\b/g, (_, n) => String(+n + .5))
+      .replace(/\b(\d+) and (?:a |one |1 )?quarter\b/g, (_, n) => String(+n + .25))
+      .replace(/\b(?:a |one |1 )?half (?=(?:gb|mb|kb|kg|liters?|litres?|hours?|minutes?)\b)/g, '0.5 ');
     return s;
   }
 
@@ -140,6 +144,14 @@ const NLU = (() => {
     for (const [bad, good] of Object.entries(TYPOS)) s = s.replace(new RegExp(`(^|[^\\w'])${esc(bad)}(?=$|[^\\w'])`, 'g'), `$1${good}`);
     s = s.replace(/\b(bluetooth|wifi|mode|display|screen|lights?|sound|volume|notifications|it) of$/, '$1 off');
     s = wordsToNumbers(s);
+    // Keep the requested action and value when the user phrases a command politely.
+    const politeAction = /^(?:would you mind) (setting|changing|lowering|raising|reducing|increasing|dimming|brightening|opening|starting)\b/.exec(s);
+    if (politeAction) {
+      const verbs = { setting:'set', changing:'change', lowering:'lower', raising:'raise', reducing:'reduce', increasing:'increase', dimming:'dim', brightening:'brighten', opening:'open', starting:'start' };
+      s = verbs[politeAction[1]] + s.slice(politeAction[0].length);
+    }
+    s = s.replace(/^can we (?=(?:set|open|start|lower|raise|reduce|increase|dim|brighten)\b)/, '')
+      .replace(/\b(?:(?:this|my|the) )?laptop(?:'s)? (?=volume\b)/, 'the ');
     const isGreetingOnly = /^(hi|hello|hey|yo|hii+|helo|hola|namaste|good (morning|afternoon|evening|night))[\s!.]*$/.test(s);
     if (!isGreetingOnly) {
       for (let i = 0; i < 4; i++) {
@@ -373,6 +385,7 @@ const NLU = (() => {
       let h = +m[1]; const min = m[2] ? +m[2] : 0; const ap = (m[3] || '').replace(/\./g, '');
       if (h > 23 || min > 59) return null;
       if (ap === 'pm' && h < 12) h += 12;
+      if (!ap && h > 0 && h < 12 && /\b(?:tonight|evening)\b/.test(s)) h += 12;
       if (ap === 'am' && h === 12) h = 0;
       return { h, m: min, explicit: !!ap && ap !== "o'clock" && ap !== 'oclock' || h > 12 };
     }
@@ -384,8 +397,12 @@ const NLU = (() => {
   }
 
   function parseDate(s, now = new Date()) {
+    s = String(s || '').toLowerCase();
     const d = new Date(now); d.setHours(0, 0, 0, 0);
     let m;
+    if (/\b(?:end|last day) of (?:the |this |next )?month\b/.test(s)) {
+      return new Date(d.getFullYear(), d.getMonth() + (/\bnext month\b/.test(s) ? 2 : 1), 0);
+    }
     if (/\bday after tomorrow\b/.test(s)) { d.setDate(d.getDate() + 2); return d; }
     if (/\btomorrow\b/.test(s)) { d.setDate(d.getDate() + 1); return d; }
     if (/\btoday\b|\btonight\b/.test(s)) return d;
@@ -445,6 +462,7 @@ const NLU = (() => {
     return r.getTime();
   }
   const WHEN_PHRASES = [
+    /\b(?:at |by |on )?(?:the )?(?:end|last day) of (?:the |this |next )?month\b/g,
     /\bin \d+(?:\.\d+)? ?(seconds?|minutes?|hours?|days?|weeks?|s|m|h)\b/g,
     /\b(at|by|@|around) \d{1,2}([:.]\d{2})? ?(am|pm|a\.m\.|p\.m\.|o'?clock)?/g,
     /\b\d{1,2}([:.]\d{2})? ?(am|pm)\b/g,
@@ -493,6 +511,8 @@ const NLU = (() => {
   /* ---------- unit conversion ---------- */
   // [aliases, dimension, factor to base unit] — temperature handled specially.
   const UNITS = [
+    [['gb', 'gigabyte', 'gigabytes'], 'data', 1024 ** 3], [['mb', 'megabyte', 'megabytes'], 'data', 1024 ** 2],
+    [['kb', 'kilobyte', 'kilobytes'], 'data', 1024], [['byte', 'bytes'], 'data', 1],
     [['c', '°c', 'celsius', 'degrees celsius', 'centigrade'], 'temp', 'C'], [['f', '°f', 'fahrenheit', 'degrees fahrenheit'], 'temp', 'F'], [['k', 'kelvin'], 'temp', 'K'],
     [['km', 'kms', 'kilometer', 'kilometers', 'kilometre', 'kilometres'], 'len', 1000], [['m', 'meter', 'meters', 'metre', 'metres'], 'len', 1],
     [['cm', 'centimeter', 'centimeters', 'centimetre', 'centimetres'], 'len', .01], [['mm', 'millimeter', 'millimeters'], 'len', .001],
@@ -507,6 +527,7 @@ const NLU = (() => {
   const UNIT_ALIASES = UNITS.flatMap(u => u[0]).sort((a, b) => b.length - a.length);
   const UNIT_RE = UNIT_ALIASES.map(esc).join('|');
   function convertUnits(s) {
+    s = wordsToNumbers(String(s || '').toLowerCase());
     const m = s.match(new RegExp(`(-?\\d+(?:\\.\\d+)?)\\s*(${UNIT_RE})\\s+(?:to|in|into)\\s+(${UNIT_RE})\\b`));
     if (!m) return null;
     const find = a => UNITS.find(u => u[0].includes(a));
@@ -568,6 +589,7 @@ const NLU = (() => {
     ['DARK_MODE', /\b(dark|light|night) (mode|theme)\b|\b(windows|system) (to )?(dark|light)\b/, .95, 'sys'],
     ['RADIO', /\b(bluetooth|wi-?fi|wireless)\b.*\b(on|off|enable|enabled|disable|disabled|status|state)\b|\b(turn|switch|enable|disable|toggle)( on| off)?( the| my)? (bluetooth|wi-?fi|wireless)\b|\bis (my |the )?(bluetooth|wi-?fi) (on|off|enabled)\b/, .95, 'sys'],
     ['POWER_PLAN', /\b(power (plan|mode|scheme|profile)|battery saver|power saver|saver mode|performance mode|high performance|balanced mode|battery optimi[sz]er)\b/, .95, 'sys'],
+    ['VOLUME_SET', s => /\b(volume|sound)\b/.test(s) && /\b(lower|less|decrease|reduce|down|higher|more|increase|raise|up)\b/.test(s) && /\d+(?:\.\d+)?\s*(?:percent(?:age)?(?: points?)?|points?|%)/.test(s), .97, 'sys'],
     ['VOLUME_SET', /\b(set|put|change|make|turn|increase|raise|boost|crank|pump|decrease|lower|reduce|bring)( the)? (volume|sound)( level)? (to|at|up ?to|down ?to)? ?\d{1,3}\b|\b(turn|crank|pump) it (up ?to|down ?to|to)? ?\d{1,3}\b|\bvolume (to|at) \d{1,3}\b|^volume \d{1,3}( ?%| percent)?$|\b(set|put|change|make|turn)( the)? (volume|sound) (to |at )?(max(?:imum)?|full|half|min(?:imum)?|zero)\b|\b(what'?s|what is|current) (the )?volume( level)?\b/, .96, 'sys'],
     ['REGENERATE', /^(?:please\s+)?(?:regenerate|redo)(?:\s+(?:that|it|the (?:answer|response|reply)|your (?:answer|response)))?$|^(?:give (?:me )?|try )?(?:a |an )?(?:different|another|new|better) (?:answer|response|reply)$|^(?:answer|say) (?:that|it) (?:again|differently)$|^try again$/i, .96, 'regenerate'],
     ['DELETE_LAST_MSG', /^(?:please\s+)?(?:delete|remove|undo|unsend|erase|take back|clear|cancel)\s+(?:my\s+|the\s+)?(?:last|previous|that|above)\s+(?:message|msg|question|chat message|text|prompt)\b|^unsend(?:\s+(?:that|it|my last message))?$/i, .97, 'deleteMessage'],
@@ -639,6 +661,9 @@ const NLU = (() => {
     ['STOP_PROCESS', /^stop\s+(?:the\s+|my\s+)?.+?(?:'s)?\s+(?:backend|frontend|server|app)\b/, .95, 'stopProcess'],
 
     // productivity
+    // "suit up" — the whole study scene (theme, HUD, volume, focus, and closing distractions after your OK).
+    // Placed before BLOCK_DISTRACTIONS / FOCUS_START so a combined "suit up and start focus" isn't read as only a focus start.
+    ['SUIT_UP', /\bsuit\s+(?:itself\s+|me\s+)?up\b|\bgear me up\b|\bbattle stations\b/, .95, 'productivity'],
     ['BLOCK_DISTRACTIONS', /^concentrate$|\b(block|kill|close|remove|stop|no more|no)( all)?( the| my)? distract(?:ions?|ing)( apps?| programs?| stuff)?\b|\b(deep work|distraction[- ]free|do not disturb|dnd|monk|beast) mode\b|\bget me focused\b|\bhelp me (focus|concentrate)\b/, .95, 'distractions'],
     ['SHOW_DESKTOP', /\b(show (me )?(the |my )?desktop|minimi[sz]e (all|everything|all (the )?windows)|hide (all )?(the )?windows|go to (the )?desktop)\b/, .95, 'showDesktop'],
     ['OPEN_KNOWN_FOLDER', /\b(open|show|go to)\b\s+(?:up\s+)?(?:me\s+)?(?:my\s+|the\s+)?(downloads|desktop|pictures|photos|music|videos)(?:\s+folder)?$/, .94, 'openKnownFolder'],
@@ -858,7 +883,14 @@ const NLU = (() => {
     }).join(' ');
     return changed ? out : null;
   }
+  const capabilityQuestion = text => /^(?:can|could|does|do|is|are) (?:this|my|the|your) (?:laptop|computer|pc|device)\b/i.test(text);
+  const matchGoogleForm = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:fill(?:\s+(?:out|in))?|finish|complete|inspect|read|help (?:me )?(?:fill(?: out)?|complete))\s+(?:the |this |my |a )?google\s+form(?:\s+tab)?|there(?:'s| is)\s+(?:a |the )?google\s+form(?:\s+tab)?[,.]?\s+(?:please\s+)?(?:fill(?:\s+out)?|complete|finish)\s+(?:it|that|the form))(?:\s+(https:\/\/\S+))?[.!?]*$/i.exec(String(text).trim());
+  const matchRoomStart = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:watch|guard|monitor|keep an eye on)\s+(?:my|the)\s+room|(?:start|begin)\s+(?:the\s+)?room\s+(?:watch|guard)|room\s+watch\s+on)\s*[.!?]*$/i.test(text);
   function classify(norm, ctx) {
+    const browserForm=matchGoogleForm(norm.text);
+    if (browserForm) return {intent:'GOOGLE_FORM', confidence:1, tool:null, args:{url:browserForm[1]}, text:norm.text};
+    if (matchRoomStart(norm.text)) return {intent:'ROOM_WATCH', confidence:1, tool:null, args:{}, text:norm.text};
+    if (capabilityQuestion(norm.text)) return { intent:'CONVERSATION', confidence:.5, tool:null, args:{}, text:norm.text };
     const r = classifyRules(norm, ctx);
     // Strengthening: if the first pass returned CONVERSATION or a low-confidence rule match,
     // try fuzzyFix on the input and re-classify. The original code only re-checked on bare/
@@ -874,7 +906,7 @@ const NLU = (() => {
     const r2 = classifyRules(Object.assign({}, norm, { text: fixed }), ctx);
     // Only override the original result if the fuzzy-fix produced a meaningfully better match:
     // a non-CONVERSATION intent with confidence >= 0.85 AND higher than the original.
-    if (r2.intent !== 'CONVERSATION' && !r2.bare && r2.confidence >= .85 && r2.confidence > (r.confidence || 0)) {
+    if (r2.intent !== 'CONVERSATION' && !r2.bare && r2.confidence >= FAST_PATH_CONFIDENCE && r2.confidence > (r.confidence || 0)) {
       return Object.assign(r2, { corrected: fixed });
     }
     return r;
@@ -891,6 +923,10 @@ const NLU = (() => {
       return { intent: 'LOCK_JARVIS', confidence: .97, tool: 'lockJarvis', args: {}, text: 'lock jarvis' };
     let s = norm.text;
     ctx = ctx || {};
+    if (ctx.lastIntent === 'WEATHER' && /^(?:and )?(?:what about |how about )?(today|tomorrow|tonight)[?!.]*$/.test(s)) {
+      const day = s.match(/today|tomorrow|tonight/)[0];
+      return { intent: 'WEATHER', confidence: .94, tool: 'weather', args: ctx.lastWeatherCity ? { city: ctx.lastWeatherCity } : {}, text: 'weather ' + day };
+    }
     // Outbound calls are a consequential external action: only an explicit request to call the user's own phone
     // triggers this intent; "call mom" and ordinary discussion remain in their existing intents.
     if (/^(?:please )?(?:call|phone|ring) (?:me|my phone|my mobile|my cell)(?: now)?$/.test(s)) {
@@ -900,7 +936,7 @@ const NLU = (() => {
     // "don't lock the screen" / "never open chrome" / "no, don't set a timer" must NOT do the thing (and not the opposite either: this used to turn
     // "don't open chrome" into "close chrome"). Only an action verb right after the negation counts, so "don't forget to…", "never mind" and
     // "don't shut down" (cancel the shutdown) keep their own rules. "stop opening X" means the same; "stop the music" is still a command.
-    const NEG_VERB = 'open|launch|start|run|fire up|boot up|boot|pull up|bring up|load|close|quit|exit|kill|lock|mute|unmute|set|play|pause|take|delete|remove|turn|send|call|search|write|create|save|clear|change|increase|decrease|raise|lower|install|uninstall|download|upload|copy|move|rename|empty|format|wipe|reset|post|text|email|message|buy|order|book|pay|transfer|log out|sign out|switch|enable|disable|toggle';
+    const NEG_VERB = 'open|launch|start|run|fire up|boot up|boot|pull up|bring up|load|close|quit|exit|kill|lock|mute|unmute|set|play|pause|take|delete|remove|turn|send|call|search|write|create|save|clear|change|increase|decrease|raise|lower|install|uninstall|download|upload|copy|move|rename|empty|format|wipe|reset|post|text|email|message|buy|order|book|pay|transfer|log out|sign out|switch|enable|disable|toggle|click|fill|inspect';
     const negLead = "(?:(?:no|nope|hey|oh|wait|please|i)[ ,]+)*";
     const negMatch = s.match(new RegExp('^' + negLead + "(?:don['’]?t|do not|never)\\s+(?:please\\s+)?(?:(?:want to|wanna|need to|have to|like to)\\s+)?(" + NEG_VERB + ')\\b\\s*(.*)$', 'i'))
       || s.match(new RegExp('^' + negLead + '(?:stop|quit)\\s+(' + NEG_VERB.split('|').map(v => v.replace(/e$/, '') ).join('|') + ')ing\\b\\s*(.*)$', 'i'));
@@ -911,17 +947,57 @@ const NLU = (() => {
     }
     let negated = false;
     // Run the original classifier on the (possibly rewritten) text.
-    const result = classifyRulesInner(Object.assign({}, norm, { text: s }), ctx);
+    const result = rankRules(Object.assign({}, norm, { text: s }), ctx);
     if (negated) result._negated = true;
     return result;
   }
-  function classifyRulesInner(norm, ctx) {
+  function rankRules(norm, ctx) {
+    const matches = R.filter(([,test]) => typeof test === 'function' ? test(norm.text) : (test.lastIndex=0,test.test(norm.text)));
+    if (!matches.length) return classifyRulesInner(norm, ctx);
+    const unique = new Map();
+    // Explicit refinements resolve intentional overlapping rule families. These
+    // relationships are independent of table order; unrelated ties remain reviewable.
+    const refinements={PRAISE:['THANKS'],GOODNIGHT:['GOODBYE'],PANIC_OFF:['MEDIA_PLAY'],
+      CLIP_TRANSFORM:['EXPLAIN_CLIPBOARD'],SUMMARISE_LINK:['EXPLAIN_CLIPBOARD'],CLIP_TOOL:['CLIP_TRANSFORM'],
+      CLIPBOARD_TO_FILE:['CLIP_TRANSFORM','ASK_FILES'],SYSTEM_STATE:['SYS_ALL'],POWER_PLAN:['SYS_BATTERY'],
+      SHOW_DESKTOP:['OPEN_KNOWN_FOLDER'],OPEN_KNOWN_FOLDER:['OPEN_FOLDER'],DATA_SIZE:['UNIT_CONVERT'],
+      CONTEST_REMIND:['REMIND','CONTESTS'],ROUTINE_SCHEDULE:['ROUTINE_RUN'],DIRECTIONS_OPEN:['DIRECTIONS'],
+      ADD_TODO:['DONE_TODO'],COUNT_FOLDERS:['LIST_FILES'],STUDY_TODAY:['PLAN_DAY'],
+      ATTENDANCE_MARK:['DONE_TODO'],REMIND:['REMEMBER'],SAVE_CODE:['WRITE_FILE']};
+    for (const row of matches) {
+      const candidate = classifyRulesInner(norm, ctx, row);
+      const match=typeof row[1]==='function'?null:norm.text.match(row[1]);
+      candidate.rankScore=candidate.confidence+.15*(match?.[0]?.length||norm.text.length)/Math.max(1,norm.text.length);
+      if(matches.some(other=>(refinements[candidate.intent]||[]).includes(other[0])))candidate.rankScore+=.2;
+      const previous = unique.get(candidate.intent);
+      if (!previous || candidate.rankScore > previous.rankScore) unique.set(candidate.intent, candidate);
+    }
+    const candidates = [...unique.values()].sort((a,b)=>b.rankScore-a.rankScore||a.intent.localeCompare(b.intent));
+    const top = {...candidates[0]};
+    top.candidates = candidates.slice(0,5).map(c=>({intent:c.intent,confidence:c.confidence,score:c.rankScore}));
+    if (candidates.length>1 && candidates[1].confidence>=.85 && top.rankScore-candidates[1].rankScore<.005) {
+      top.ambiguous=true;top.needsReview=true;top.confidence=Math.min(top.confidence,.75);
+    }
+    return top;
+  }
+  function classifyRulesInner(norm, ctx, onlyRule) {
     if (presence(norm)) return { intent: 'PRESENCE', confidence: .98, tool: null, args: {}, text: norm.text };
     // "hi jarvis" / "good morning jarvis": the wake word was stripped, so recover the greeting from the raw text.
     const rawGreet = String(norm.original || '').toLowerCase().replace(/[.!,?]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (new RegExp(`^(hi|hello|hey|yo|hii+|hola|namaste|sup|good (morning|afternoon|evening))( there)? ${esc(norm.wake || 'jarvis')}$`).test(rawGreet)) return { intent: 'GREETING', confidence: .97, tool: null, args: {}, text: rawGreet };
     const s = norm.text;
     ctx = ctx || {};
+    const loadedModels = /\b(?:running|loaded|in memory|in (?:v?ram)|active)\b/.test(s);
+    const localInventory = loadedModels || /\b(?:installed|downloaded|local(?:ly)?|i have|are there|(?:on|in) (?:my |this |the )?(?:laptop|pc|computer|machine))\b/.test(s);
+    const inventoryRequest = (/^(?:how many|list|show(?: me)?|count)\b/.test(s) ||
+      (localInventory && /^(?:which|what|tell me|check)\b/.test(s))) && /\bollama\b/.test(s) && /\bmodels?\b/.test(s) &&
+      !/\b(?:can|could|should|recommend|best|download|update|installing|support(?:s|ed)?|available online|exist)\b/.test(s);
+    const inventoryFollowup = ctx.lastIntent === 'OLLAMA_MODELS' &&
+      /^(?:(?:and )?(?:which|what|how many)(?: of)? (?:ones?|them|models) (?:are )?(?:currently )?(?:running|loaded|installed)|(?:and |what about )?(?:the )?(?:running|loaded|installed)(?: (?:models|ones))?)$/.test(s);
+    if (inventoryRequest || inventoryFollowup) {
+      const scope = loadedModels ? (/\binstalled\b/.test(s) ? 'both' : 'loaded') : 'installed';
+      return { intent: 'OLLAMA_MODELS', confidence: .99, tool: 'ollamaModels', args: { scope }, text: s };
+    }
     // Explicit commerce requests are routed to a live provider comparison, not a generic search page.
     const busRoute = s.match(/\bfrom\s+(.+?)\s+to\s+(.+?)(?:\s+(?:tomorrow|today|tonight|on\s+\d|next\s+week|this\s+week)\b|$)/i) || s.match(/^(?:find|compare|book|show me|get me)?\s*(?:the )?(?:cheapest )?(?:bus tickets? )?(.+?)\s+to\s+(.+?)(?:\s+(?:tomorrow|today|tonight|on\s+\d|next\s+week|this\s+week)\b|$)/i);
     const busAsk = /\b(bus|buses|bus ticket|bus tickets|bus fare|bus booking|coach)\b/i.test(s) && /\b(compare|cheapest|cheaper|price|fare|book|find|get|show|search|look for|options|ticket|tickets)\b/i.test(s);
@@ -996,7 +1072,18 @@ const NLU = (() => {
       return { intent: 'CONVERSATION', confidence: .5, tool: null, args: {}, text: s };
     // Just the verb ("open", "launch") names nothing to open — ask, instead of searching the web for the word "open".
     if (/^(?:open|launch|start|run|load|close|quit)(?: it up| up)?$/.test(s)) return { intent: 'ASK_WHAT', confidence: .95, tool: null, args: { verb: s.split(' ')[0] }, text: s };
-    for (const [intent, test, conf, tool] of R) {
+    const documentSite = /^(?:open|pull up|bring up|show) (?:the |my )?([\w -]+\b(?:notes?|documents?|files?) (?:website|site))$/.exec(s);
+    if (documentSite) return { intent: 'OPEN_WEB', confidence: .97, tool: 'openWeb', args: { query: documentSite[1] }, text: s };
+    const mixedNotes = /^(?:pull up|bring up|open|show|find|locate) (?:me )?my [\w -]{1,80} (?:notes?|documents?|files?)(?:,? (?:and|then|and then) |[,;] )(?:how|why|explain|what|who|where|when|can you explain)\b/.test(s);
+    if (mixedNotes) return { intent: 'CONVERSATION', confidence: .5, tool: null, args: { splitNotesRequest: true }, text: s };
+    const localNotes = /^(?:pull up|bring up|open|show|find|locate) (?:me )?my ([\w -]{1,80}?) (?:notes?|documents?|files?)$/.exec(s);
+    if (localNotes && !/\b(?:website|online|web|site|and|then)\b/.test(localNotes[1]))
+      return { intent: 'SEARCH_FILES', confidence: .97, tool: 'searchFiles', args: { localDocument: localNotes[1] }, text: s };
+    // A document name may start with a command noun ("task-results.md", "weather.txt").
+    // Resolve explicit document reads before broader task-list or weather matches.
+    if (/^(?:read|show|display)(?: me)?(?: the| my)?\s+["']?[^"'\r\n]+\.(?:txt|md|pdf)["']?(?:\s+(?:file|note|document))?$/.test(s))
+      return { intent: 'READ_FILE', confidence: .96, tool: 'readFile', args: {}, text: s };
+    for (const [intent, test, conf, tool] of (onlyRule ? [onlyRule] : R)) {
       const ok = typeof test === 'function' ? test(s) : test.test(s);
       if (ok) {
         let c = conf;
@@ -1226,6 +1313,27 @@ const NLU = (() => {
     return distinct.slice(0, 3).map(n => n + e);
   }
 
+  function tryCalc(text) {
+    let e = text.toLowerCase()
+      .replace(/(\d+(?:\.\d+)?)\s*(?:%|percent) of\s*(\d+(?:\.\d+)?)/g, '($1/100*$2)')
+      .replace(/(?:square root of|sqrt)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?/g, (_, n) => String(Math.sqrt(+n)))
+      .replace(/(?:cube root of|cbrt)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?/g, (_, n) => String(Math.cbrt(+n)))
+      .replace(/(\d+(?:\.\d+)?)\s*squared/g, '($1**2)').replace(/(\d+(?:\.\d+)?)\s*cubed/g, '($1**3)')
+      .replace(/(\d+)\s*!/g, (_, n) => { let f = 1; for (let i = 2; i <= Math.min(+n, 170); i++) f *= i; return String(f); })
+      .replace(/what is|what's|calculate|compute|solve|evaluate|equals|equal to|\?|=/g, ' ')
+      .replace(/\bplus\b/g, '+').replace(/\bminus\b/g, '-').replace(/\b(times|multiplied by|into)\b/g, '*')
+      .replace(/\b(divided by|over|by)\b/g, '/').replace(/\b(mod|modulo)\b/g, '%').replace(/to the power of|\bpower\b/g, '**')
+      .replace(/(\d)\s*[x×]\s*(?=[\d(])/g, '$1*').replace(/÷/g, '/').replace(/\^/g, '**').replace(/(\d),(\d{3})/g, '$1$2');
+    e = e.replace(/[^0-9+\-*/().%\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!/\d/.test(e) || !/[+\-*/%]/.test(e.replace(/^-/, ''))) return null;
+    if (!/^[0-9+\-*/().%\s]+$/.test(e)) return null;
+    try {
+      const val = Function('"use strict";return (' + e + ')')();
+      if (typeof val !== 'number' || !isFinite(val)) return null;
+      return { expr: e, val: parseFloat(val.toPrecision(12)) };
+    } catch (err) { return null; }
+  }
+
   const TOOL_COUNT = new Set(R.map(r => r[3]).filter(Boolean)).size;
-  return { inferFileNames, APPS, SITES, TOOL_COUNT, normalize, classify, romanLang, fromRoman, findApp, findSite, bareSiteName, bestResult, editorFolder, setInstalledApps, appByKey, parseWhen, parseDate, parseTimeOfDay, parseRepeat, convertUnits, stripWhen, dayIndex, suggest, lev, DAYS, parseCodeAsk, resolveCodeTool, CODE_ASK_TOOLS };
+  return { FAST_PATH_CONFIDENCE, capabilityQuestion, matchGoogleForm, matchRoomStart, tryCalc, inferFileNames, APPS, SITES, TOOL_COUNT, normalize, classify, romanLang, fromRoman, findApp, findSite, bareSiteName, bestResult, editorFolder, setInstalledApps, appByKey, parseWhen, parseDate, parseTimeOfDay, parseRepeat, convertUnits, stripWhen, dayIndex, suggest, lev, DAYS, parseCodeAsk, resolveCodeTool, CODE_ASK_TOOLS };
 })();

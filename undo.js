@@ -6,14 +6,14 @@
    Entries made while a multi-step plan runs carry that run's id (setRun), so "undo that task" can reverse a whole
    plan, newest step first (undoRun). */
 const RUN_ID = /^AGT-\d{8}-\d{3,6}$/;   // a plan run's id: restored entries keep it, so "undo that task" still works after a reload
-function createUndo({ now = () => Date.now(), ttl = 30 * 60e3, max = 40 } = {}) {
+function createUndo({ now = () => Date.now(), ttl = 30 * 60e3, max = 40, getTurnId = () => typeof AdaptiveNLU !== 'undefined' ? AdaptiveNLU.activeTurnId() : null } = {}) {
   const stack = [];
   const expired = {};   // run id → how many of its entries timed out (so a task undo can say so)
   let listener = null, curRun = null;
   const fresh = () => { const t = now(); while (stack.length && t - stack[0].t > ttl) { const e = stack.shift(); if (e.run) expired[e.run] = (expired[e.run] || 0) + 1; } };
   function push(label, fn) {
     if (typeof fn !== 'function') return;
-    stack.push({ label: String(label || 'that'), fn, t: now(), run: curRun });
+    stack.push({ label: String(label || 'that'), fn, t: now(), run: curRun, learningTurn:getTurnId() });
     while (stack.length > max) stack.shift();
     if (listener) listener('push', label);
   }
@@ -35,7 +35,8 @@ function createUndo({ now = () => Date.now(), ttl = 30 * 60e3, max = 40 } = {}) 
     const e = stack.pop();
     if (!e) return null;
     if (listener) listener('undo', e.label);
-    try { return { label: e.label, msg: await e.fn() }; } catch (err) { return { label: e.label, error: (err && err.message) || 'it didn’t work' }; }
+    const result=await (async()=>{try{return {label:e.label,msg:await e.fn()};}catch(err){return {label:e.label,error:err?.message||'it didn’t work'};}})();
+    Object.defineProperty(result,'learningTurn',{value:e.learningTurn});return result;
   }
   // Everything pushed until setRun(null) belongs to this plan run.
   const setRun = id => { curRun = id || null; };
@@ -51,12 +52,14 @@ function createUndo({ now = () => Date.now(), ttl = 30 * 60e3, max = 40 } = {}) 
     const gone = runId ? expired[runId] || 0 : 0;
     if (!mine.length && !gone) return null;
     const out = { id: runId, done: [], failed: [], expired: gone };
+    const learningTurns = new Set();
     for (const e of mine.reverse()) {
       stack.splice(stack.indexOf(e), 1);
-      try { out.done.push({ label: e.label, msg: await e.fn() }); } catch (err) { out.failed.push({ label: e.label, error: (err && err.message) || 'it didn’t work' }); }
+      try { out.done.push({ label: e.label, msg: await e.fn() }); if(e.learningTurn)learningTurns.add(e.learningTurn); } catch (err) { out.failed.push({ label: e.label, error: (err && err.message) || 'it didn’t work' }); }
     }
     delete expired[runId];
     if (listener) listener('undo', 'the whole task');
+    Object.defineProperty(out,'learningTurns',{value:[...learningTurns]});
     return out;
   }
   const size = () => { fresh(); return stack.length; };

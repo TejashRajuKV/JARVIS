@@ -24,8 +24,9 @@ const Agent = (() => {
   const QUESTION = /^(what|what's|whats|why|how|who|whom|whose|when|where|which|can|could|should|would|is|are|am|was|were|do|does|did|will|have|has|tell me (about|why|how|what|who)|explain|define|describe|compare)\b/;
   const THING = '(?:a |an |the |new |my )*(?:\\w+ )?(?:folder|directory|file|note|routine|timer|reminder|to-?do|task|deadline|class|snippet)';
   const ACTION = new RegExp('^(?:open|close|launch|quit|exit|start|stop|set|turn|switch|add|remind|play|pause|resume|mute|unmute|lock|search|google|run|save|copy|paste|block|maximi[sz]e|minimi[sz]e|snap|put|cancel|increase|decrease|raise|lower|dim|brighten|enable|disable|prepare|get (?:me )?ready|install|uninstall|download|format|send|email|delete|erase|wipe|change|update|upgrade|show desktop|take (?:a )?screenshot|read my screen|git (?:status|pull|commit)|(?:create|make|new) ' + THING + ')\\b');
-  const isAction = t => ACTION.test(t) && !/\?$/.test(t);
-  const isQuestion = t => (QUESTION.test(t) || /\?$/.test(t)) && !ACTION.test(t);
+  const DESKTOP_ACTION = /^(inspect|click|fill)\b/;
+  const isAction = t => (ACTION.test(t) || DESKTOP_ACTION.test(t)) && !/\?$/.test(t);
+  const isQuestion = t => (QUESTION.test(t) || /\?$/.test(t)) && !ACTION.test(t) && !DESKTOP_ACTION.test(t);
   // Wider than isAction, only for handing a phrase the rules didn't understand to the AI planner (which returns
   // "not an action" → normal chat when it isn't one): requests with no command verb that still name something
   // JARVIS controls ("volume a bit lower", "i want the brightness higher"), or a schedule ("pay fees every year in
@@ -36,7 +37,7 @@ const Agent = (() => {
   // "a, b and c" / "a then b" / "a and b" (only when b starts a new command)
   const SPLIT = new RegExp('\\s*(?:,|;|\\band then\\b|\\bthen\\b|\\bafter that\\b)\\s*|\\s+and\\s+(?=' + ACTION.source.slice(1) + ')', 'i');
   const cls = x => NLU.classify(NLU.normalize(x, settings.wakeWord), ctx);
-  const known = p => p.intent !== 'CONVERSATION' && p.confidence >= 0.85;
+  const known = p => p.intent !== 'CONVERSATION' && p.confidence >= (NLU.FAST_PATH_CONFIDENCE ?? .85);
   // "set volume to 30 and tell me a joke": also split on "and" when both sides are commands JARVIS knows —
   // but never inside one command's content ("remind me to buy milk and eggs", "search for tom and jerry").
   function splitAnd(chunk) {
@@ -91,6 +92,24 @@ const Agent = (() => {
   }
 
   /* ---------- run records ---------- */
+  const ANSWER_INTENTS = new Set([
+    'ACCOUNT_READ',
+    'DESKTOP_WINDOWS', 'DESKTOP_INSPECT',
+    'READ_FILE', 'LIST_FILES', 'COUNT_FOLDERS', 'LIST_TODOS', 'LIST_DEADLINES', 'NEXT_CLASS',
+    'WEATHER', 'SYS_BATTERY', 'SYS_ALL', 'SYS_PROCESSES', 'SYS_NETWORK', 'GIT_STATUS', 'OLLAMA_MODELS',
+    'RESEARCH', 'ASK_FILES', 'SUMMARISE_FILE', 'BRIEFING', 'PLAN_DAY', 'PRODUCTIVITY_REPORT',
+    'ATTENDANCE_REPORT', 'BUNK_CHECK', 'CGPA_REPORT', 'DISTANCE', 'DIRECTIONS', 'CONTESTS',
+  ]);
+  // Requested answers stay in the task reply. Checkpoints store status and arguments separately.
+  function keepAnswer(step, reply) {
+    if (!ANSWER_INTENTS.has(step.intent) || !reply || reply.error || reply.askLLM) return;
+    const card = Array.isArray(reply.card) ? reply.card
+      .filter(row => Array.isArray(row) && row.length >= 2)
+      .map(([label, value]) => String(label) + ' — ' + String(value)).join('\n') : '';
+    const answer = [reply.text, card].filter(value => typeof value === 'string' && value.trim()).join('\n\n');
+    if (!answer) return;
+    step.output = answer.length > 6000 ? answer.slice(0, 6000) + '\n\n_Result shortened for this task reply._' : answer;
+  }
   const RUNS_KEY = 'jarvis.agentRuns';
   function newId() {
     const d = new Date(), day = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
@@ -104,6 +123,7 @@ const Agent = (() => {
     const runs = store.get(RUNS_KEY, []);
     const checkpoint = {
       ...rec,
+      ...(typeof AgentContext !== 'undefined' ? { summary: AgentContext.compact(rec.steps) } : {}),
       checkpointVersion: 1,
       updated: Date.now(),
       steps: (Array.isArray(rec.steps) ? rec.steps : []).slice(0, 64).map((step, index) => ({
@@ -194,7 +214,7 @@ const Agent = (() => {
     const label = port ? which + ' on port ' + port : which;
     for (let i = 0; i < 3; i++) {
       const st = await callTool('/tool/processStatus', { name, which });
-      if (!st || st.found === undefined) return { status: 'verified', note: port ? which + ' listening on port ' + port : which + ' running' };
+      if (!st || st.error || typeof st.found !== 'boolean') return { status: 'unverified', note: 'could not check whether the ' + label + ' is running' };
       if (!st.found || st.alive === false) return { status: 'failed', note: which + ' stopped right after starting' + (st.tail ? ': ' + lastLine(st.tail) : '') };
       if (st.responding === true) return { status: 'verified', note: label + ' is answering' };
       if (st.responding === null) return { status: 'unverified', note: which + ' running (no port to check)' };
@@ -222,6 +242,10 @@ const Agent = (() => {
     const op = one && one.op;
     const nameOf = k => (NLU.appByKey(k) || { n: k }).n;
     try {
+      if (op?.kind === 'revision_sheet') return { status: 'verified', note: op.reminded ? 'Read back the saved sheet and confirmed the reminder time.' : 'Read back the saved sheet.' };
+      if (op?.kind === 'ollama_inventory') return { status: op.complete ? 'verified' : 'unverified',
+        note: op.complete ? 'Read the requested lists directly from Ollama.' : 'Ollama returned only part of the requested inventory.' };
+      if (op && op.kind === 'desktop') return {status:op.verified ? 'verified' : 'unverified',note:op.note || 'Inspect the application to check the result.'};
       if (op && op.kind === 'todo') return todos.some(t => t.id === op.id) ? { status: 'verified', note: 'to-do saved' } : { status: 'failed', note: 'the to-do is not in the list' };
       if (op && op.kind === 'timer') return timers.some(t => t.id === op.id) ? { status: 'verified', note: 'timer running' } : { status: 'failed', note: 'the timer is not running' };
       if (op && op.kind === 'reminder') return reminders.some(r => r.id === op.id) ? { status: 'verified', note: 'reminder saved' } : { status: 'failed', note: 'the reminder was not saved' };
@@ -288,7 +312,7 @@ const Agent = (() => {
   function fromTool(v) {
     const m = LLM_TOOLS[v.tool] ? LLM_TOOLS[v.tool](v.args) : {};
     return { id: v.id, tool: v.tool, intent: v.intent, args: Object.assign({}, m.args || {}, v.args), text: (m.text || v.tool.replace(/_/g, ' ') + ' ' + Object.values(v.args).join(' ')).toLowerCase(),
-      tier: v.tier, reason: v.reason, check: v.check, label: labelOf(v.tool, v.args) };
+      tier: v.tier, reason: v.reason, check: v.check, serverApproval: v.serverApproval === true, label: labelOf(v.tool, v.args) };
   }
   function fromRule(p, i) {
     const [tier, reason] = tierFor(p.intent, p.text);
@@ -382,7 +406,19 @@ const Agent = (() => {
   function render(run) {
     const head = (run.goal ? '**' + run.goal + '**' : '**Plan**') + ' · `' + run.id + '`';
     const rows = run.steps.map((s, i) => (i + 1) + '. ' + ICON[s.status || 'pending'] + ' ' + s.label + (s.note ? ' — ' + s.note : '') + (s.status === 'notrun' ? ' *(not run)*' : ''));
-    return head + '\n' + rows.join('\n') + (run.notes && run.notes.length ? '\n\n*Plan: ' + run.notes.join('; ') + '.*' : '');
+    let remaining = 18000;
+    const answers = [];
+    for (const [index, step] of run.steps.entries()) {
+      if (!step.output || !['verified', 'unverified'].includes(step.status)) continue;
+      if (step.output.length > remaining) {
+        answers.push('*Additional results exceed this reply’s display limit. Ask for that step on its own to see its answer.*');
+        break;
+      }
+      remaining -= step.output.length;
+      answers.push('### Step ' + (index + 1) + ' · ' + step.label + '\n\n' + step.output);
+    }
+    return head + '\n' + rows.join('\n') + (run.notes && run.notes.length ? '\n\n*Plan: ' + run.notes.join('; ') + '.*' : '') +
+      (answers.length ? '\n\n' + answers.join('\n\n') : '');
   }
   function logTree(run) {
     log('agent', run.id + ' · ' + run.source + (run.ms_plan ? ' · plan ' + (run.ms_plan / 1000).toFixed(1) + 's' : '') + ' · route ' + run.ms_route + 'ms');
@@ -393,7 +429,7 @@ const Agent = (() => {
   function retryableSteps(run) {
     // A declined/blocked prerequisite must remain a hard stop during retry. Otherwise its dependent
     // steps become runnable when retryRun builds a smaller plan that no longer contains that prerequisite.
-    const blocked = new Set(run.steps.filter(s => s.status === 'declined' || s.status === 'blocked').map(s => s.id));
+    const blocked = new Set(run.steps.filter(s => ['declined','blocked','skipped'].includes(s.status)).map(s => s.id));
     let changed = true;
     while (changed) {
       changed = false;
@@ -407,15 +443,20 @@ const Agent = (() => {
     return run.steps.filter(s => s.status === 'failed' || (s.status === 'notrun' && !blocked.has(s.id)));
   }
   async function retryRun(run) {
-    const steps = retryableSteps(run);
+    const steps = freshRecoverySteps(retryableSteps(run));
     if (!steps.length) return { text: 'Nothing to retry.', intent: 'AGENT_RUN', noPersona: true };
-    steps.forEach(s => { s.status = undefined; s.note = ''; s.ms_execute = undefined; s.ms_verify = undefined; });
     return execute({ goal: run.goal, steps }, { source: run.source, stopOnFail: true });
+  }
+  function freshRecoverySteps(steps) {
+    return structuredClone(steps).map(step => {
+      for (const key of ['status', 'note', 'ms_execute', 'ms_verify', 'asked', 'undoable', 'state', 'output']) delete step[key];
+      return step;
+    });
   }
   // Steps a failure stopped that never needed the failed step, directly or through another stopped step — safe to
   // run on their own ("continue anyway"). The failed step itself is left as it is.
   function continuableSteps(run) {
-    const bad = new Set(run.steps.filter(s => ['failed', 'declined', 'blocked'].includes(s.status)).map(s => s.id));
+    const bad = new Set(run.steps.filter(s => ['failed', 'declined', 'blocked', 'skipped'].includes(s.status)).map(s => s.id));
     let grew = true;
     while (grew) {
       grew = false;
@@ -424,9 +465,8 @@ const Agent = (() => {
     return run.steps.filter(s => s.status === 'notrun' && !bad.has(s.id));
   }
   async function continueRun(run) {
-    const steps = continuableSteps(run);
+    const steps = freshRecoverySteps(continuableSteps(run));
     if (!steps.length) return { text: 'Nothing left to continue with.', intent: 'AGENT_RUN', noPersona: true };
-    steps.forEach(s => { s.status = undefined; s.note = ''; s.ms_execute = undefined; s.ms_verify = undefined; });
     return execute({ goal: run.goal, steps }, { source: run.source, stopOnFail: false });
   }
   function recOf(run, running) {
@@ -452,19 +492,39 @@ const Agent = (() => {
     const options = [retryable.length && 'retry what didn’t complete', continuable.length && 'continue with the ' + plural(continuable.length, 'step') + ' that don’t depend on it', reversible && 'roll back ' + (reversible === 1 ? 'the 1 reversible change' : 'the ' + reversible + ' reversible changes')].filter(Boolean);
     const tail = (run.cancelled ? '\n\n*Task cancelled.*' : summary) + (options.length > 1 ? '\n*You can ' + options.slice(0, -1).join(', ') + ' or ' + options[options.length - 1] + '.*' : '');
     const actions = [];
-    if (retryable.length) actions.push({ label: run.cancelled ? 'RESUME' : 'RETRY', fn: () => retryRun(run).then(res => deliver(res, { intent: 'AGENT_RUN', confidence: 1 })) });
-    if (continuable.length) actions.push({ label: 'CONTINUE', fn: () => continueRun(run).then(res => deliver(res, { intent: 'AGENT_RUN', confidence: 1 })) });
-    if (reversible && typeof runUndoTask === 'function') actions.push({ label: 'ROLLBACK (' + reversible + ')', fn: () => runUndoTask(run.id) });
+    let recovering = false, recovered = false, rolledBack = false;
+    const recoveryAction = (label, action, rollback = false) => ({
+      label,
+      fn: async () => {
+        if (recovering || rolledBack || (!rollback && recovered)) return;
+        recovering = true;
+        // Consume before awaiting so repeated clicks cannot replay side effects, even if a callback fails.
+        if (rollback) rolledBack = true;
+        else recovered = true;
+        try { return await action(); }
+        finally { recovering = false; }
+      },
+    });
+    if (retryable.length) actions.push(recoveryAction(run.cancelled ? 'RESUME' : 'RETRY',
+      () => retryRun(run).then(res => deliver(res, { intent: 'AGENT_RUN', confidence: 1 }))));
+    if (continuable.length) actions.push(recoveryAction('CONTINUE',
+      () => continueRun(run).then(res => deliver(res, { intent: 'AGENT_RUN', confidence: 1 }))));
+    if (reversible && typeof runUndoTask === 'function') actions.push(recoveryAction('ROLLBACK (' + reversible + ')', () => runUndoTask(run.id), true));
     if (run.steps.length > 1) actions.push({ label: 'INSPECT', fn: () => deliver(inspect(run.id), { intent: 'AGENT_INSPECT', confidence: 1 }) });
-    const runStatus = run.cancelled ? 'cancelled' : failed ? (ok ? 'partial' : 'failed') : nSkip ? 'partial' : 'completed';
-    return { runStatus, text: render(run) + tail, speak: run.cancelled ? 'Task cancelled, ' + Persona.sir() + '.' : (failed ? 'Done, with ' + plural(failed, 'problem') + '. ' : 'All done, ' + Persona.sir() + '. ') + plural(ok, 'step') + ' completed.',
+    const runStatus = run.cancelled ? 'cancelled' : failed ? (ok ? 'partial' : 'failed') : nSkip || nUn ? 'partial' : 'completed';
+    const spokenStatus = runStatus === 'cancelled' ? 'Task cancelled, ' + Persona.sir() + '.'
+      : failed ? 'The task has ' + plural(failed, 'problem') + '. ' + plural(ok, 'step') + ' completed.'
+      : runStatus === 'partial' ? ['The task is incomplete.', nSkip && plural(nSkip, 'step') + ' did not run.', nUn && 'I could not verify ' + plural(nUn, 'step') + '.'].filter(Boolean).join(' ')
+      : 'All done, ' + Persona.sir() + '. ' + plural(ok, 'step') + ' completed.';
+    return { runStatus, text: render(run) + tail, speak: spokenStatus,
       intent: 'AGENT_RUN', tool: 'agent', meta: 'AGENT · ' + run.id + ' · ' + (run.ms_plan ? 'plan ' + (run.ms_plan / 1000).toFixed(1) + 's · ' : '') + 'total ' + (run.total / 1000).toFixed(1) + 's', noPersona: true, actions: actions.length ? actions : undefined };
   }
   // A card asking to allow one step (confirm / explicit tier). Resolves true / false.
   // idx: explicit step number for a virtual step built for failure recovery (not itself in run.steps).
+  const waitForAnswer = show => typeof awaitAnswer === 'function' ? awaitAnswer(show) : new Promise(show);
   function ask(run, s, idx) {
     const i = idx !== undefined ? idx : run.steps.indexOf(s);
-    return new Promise(resolve => {
+    return waitForAnswer(resolve => {
       jarvisSay({ text: (s.tier === 'explicit' ? '⚠ ' : '') + 'JARVIS wants permission to: **' + s.label + '**.\nReason: ' + (s.reason || 'this changes something on your computer.') + '\n*Plan `' + run.id + '`, step ' + (i + 1) + ' of ' + run.steps.length + '.*',
         intent: 'AGENT_CONFIRM', noPersona: true, noLocalize: false,
         confirm: { yes: s.tier === 'explicit' ? 'YES — ' + s.label.toUpperCase().slice(0, 30) : 'ALLOW', no: 'CANCEL', onConfirm: () => resolve(true), onCancel: () => resolve(false) } });
@@ -602,8 +662,20 @@ const Agent = (() => {
     if (retry.compileError || (retry.exitCode && retry.exitCode !== 0)) return attemptCompileRecovery(run, s, retry);
     return { ok: true, note: 'fixed after ' + plural(2 - rep.attemptsLeft, 'repair') + ' — ran successfully' };
   }
-  // Runs one step (after its permission gate). Nested handler confirmations count as approved, since the user just allowed it.
+  // Run a step after its permission gate. A choice discovered during execution needs its own answer.
   async function runStep(run, s, approved) {
+    const previous = typeof AgentContext !== 'undefined' && AgentContext.priorFailure(s, store.get(RUNS_KEY, []));
+    if (previous) {
+      if (run.unattended) { s.status = 'blocked'; s.note = 'This exact step failed before; review it at the laptop before retrying.'; return; }
+      busy = false; idleState();
+      const retry = await waitForAnswer(resolve => jarvisSay({
+        text: '**This step failed before:** ' + s.label + '\n\n' + previous.note + '\n\nRetry this step once? Its normal permissions still apply.',
+        intent: 'AGENT_FAILURE_REVIEW', noPersona: true,
+        confirm: { yes: 'RETRY ONCE', no: 'CANCEL', onConfirm: () => resolve(true), onCancel: () => resolve(false) }
+      }));
+      busy = true;
+      if (!retry) { s.status = 'declined'; s.note = 'Previous failure reviewed; retry cancelled.'; return; }
+    }
     // State first: closing an app that isn't running is already done — no permission prompt, no "failed".
     const pre = s.tier === 'nested' || s.tier === 'unknown' ? null : await before(s);
     if (s.intent === 'CLOSE_APPLICATION' && pre && pre.running === false) { s.status = 'verified'; s.note = (NLU.appByKey(pre.app) || { n: pre.app }).n + ' was already closed — nothing to do'; return; }
@@ -617,7 +689,7 @@ const Agent = (() => {
     }
     if (run.unattended && s.tier !== 'safe') { s.status = 'skipped'; s.note = s.tier === 'nested' ? 'routines can’t run inside a routine' : 'needs your permission — run it by itself'; return; }
     if (s.tier === 'nested' || s.tier === 'unknown') { s.status = 'blocked'; s.note = s.reason; return; }
-    if (s.tier === 'explicit' || (s.tier === 'confirm' && !run.previewAccepted)) {
+    if (!s.serverApproval && (s.tier === 'explicit' || (s.tier === 'confirm' && !run.previewAccepted))) {
       if (!approved) {
         busy = false; idleState();
         s.asked = true;
@@ -626,6 +698,11 @@ const Agent = (() => {
         busy = true;
         if (!ok) { s.status = 'declined'; s.note = 'you cancelled it'; return; }
       }
+    }
+    // A stop can happen while a confirmation card is awaiting input. Even if
+    // its old Allow button is clicked after resume, this run stays cancelled.
+    if (run.cancelled || store.get('jarvis.emergencyStopped', false)) {
+      s.status = 'notrun'; s.note = 'Cancelled before execution; the old approval cannot resume this step.'; return;
     }
     setState('EXECUTING', run.id + ' → ' + s.label);
     const t0 = performance.now();
@@ -639,10 +716,19 @@ const Agent = (() => {
       catch (e) { res = { text: 'failed: ' + e.message }; }
       s.ms_execute = Math.round(performance.now() - t0);
       one = Array.isArray(res) ? res[0] : res;
-      if (one && one.confirm && typeof one.confirm.onConfirm === 'function') { try { await one.confirm.onConfirm(); } catch (e) { /* reported by the handler */ } }
+      if (one?.confirm && typeof one.confirm.onConfirm === 'function') {
+        if (run.unattended) { s.status = 'skipped'; s.note = 'This choice needs your answer.'; return; }
+        const accepted = await waitForAnswer(done => jarvisSay({ ...one, confirm: {
+          ...one.confirm, onConfirm: () => done(true), onCancel: () => done(false)
+        } }));
+        if (!accepted || run.cancelled || store.get('jarvis.emergencyStopped', false)) {
+          s.status = 'declined'; s.note = 'The requested change was cancelled.'; return;
+        }
+        await one.confirm.onConfirm();
+      }
     } finally { if (hasUndo) { Undo.setRun(null); s.undoable = Undo.countRun(run.id) - u0; } }
     if (one && one.askLLM) { s.status = 'skipped'; s.note = 'needs the AI — ask it by itself'; return; }
-    if (one && one.absent) { s.status = 'skipped'; s.note = one.text; return; }
+    if (one && one.absent) { s.status = s.optional ? 'verified' : 'skipped'; s.note = one.text; return; }
     if (one && one.portInUse) {
       const rec = await attemptPortRecovery(run, s, one);
       s.status = rec.ok ? 'verified' : 'failed'; s.note = rec.note;
@@ -682,12 +768,14 @@ const Agent = (() => {
     const t1 = performance.now();
     const v = await verify(s, res, pre);
     s.ms_verify = Math.round(performance.now() - t1);
+    if (v.status !== 'failed') keepAnswer(s, one);
     s.status = v.status; s.note = v.note || String((one && one.text) || '').split('\n')[0].replace(/\*\*|`/g, '').slice(0, 80);
     // Say so when the result couldn't be checked, instead of a plain ✓ that looks verified.
     if (v.status === 'unverified') s.note = (s.note ? s.note + ' · ' : '') + 'not checked';
   }
   // plan: { goal, steps:[step] } · opts: { source:'split'|'planner'|'chat'|'routine', unattended, stopOnFail, ms_route, ms_plan }
   async function execute(plan, opts) {
+    if (store.get('jarvis.emergencyStopped', false)) return { text: 'Emergency stop is active. Resume explicitly before starting a task.', runStatus: 'cancelled', intent: 'AGENT_RUN', noPersona: true };
     opts = opts || {};
     try { await registry(); } catch (error) {
       const why = String(error && error.message || error || 'unknown error').split('\n')[0].slice(0, 140);
@@ -696,23 +784,22 @@ const Agent = (() => {
     }
     const run = { id: newId(), goal: plan.goal || '', source: opts.source || 'split', steps: plan.steps, unattended: !!opts.unattended, t0: performance.now(),
       ms_route: Math.round(opts.ms_route || 0), ms_plan: Math.round(opts.ms_plan || 0), previewAccepted: false, cancelled: false, notes: opts.notes || [] };
+    active.add(run); // pending previews are cancellable too
     // Preview (dry run): any plan the model helped build with 2+ steps, or one that needs permission — so a
     // misunderstood step is visible before anything runs. Plain rule-engine splits of safe commands run straight away.
     const risky = run.steps.some(s => s.tier === 'confirm' || s.tier === 'explicit');
     // Split plans of known commands preview too when any step needs permission: one approval up front instead of
     // interruptions half-way through.
-    if (!run.unattended && ((run.source === 'planner' && (run.steps.length >= 2 || risky)) || (run.source === 'split' && run.steps.length >= 2 && risky))) {
+    if (!run.unattended && (opts.review || (run.source === 'planner' && (run.steps.length >= 2 || risky)) || (run.source === 'split' && run.steps.length >= 2 && risky))) {
       try { await annotate(run.steps); } catch (e) { /* preview without state notes */ }
       busy = false; idleState();
-      const go = await new Promise(resolve => jarvisSay({ text: '**Plan: ' + (run.goal || 'your request') + '** · `' + run.id + '`\n' + run.steps.map((s, i) => (i + 1) + '. ' + (s.tier === 'safe' || /→ (?:skip|keep)$/.test(s.state || '') ? '✓ ' : '⚠ ') + s.label + (s.state ? ' — *' + s.state + '*' : s.tier !== 'safe' ? ' — *' + s.reason + '*' : '') + (s.needs && s.needs.length ? ' *(after step ' + s.needs.map(id => run.steps.findIndex(x => x.id === id) + 1).join(', ') + ')*' : '')).join('\n')
+      const go = await waitForAnswer(resolve => jarvisSay({ text: '**Plan: ' + (run.goal || 'your request') + '** · `' + run.id + '`\n' + run.steps.map((s, i) => (i + 1) + '. ' + (s.tier === 'safe' || /→ (?:skip|keep)$/.test(s.state || '') ? '✓ ' : '⚠ ') + s.label + (s.state ? ' — *' + s.state + '*' : s.tier !== 'safe' ? ' — *' + s.reason + '*' : '') + (s.needs && s.needs.length ? ' *(after step ' + s.needs.map(id => run.steps.findIndex(x => x.id === id) + 1).join(', ') + ')*' : '')).join('\n')
           + (run.notes.length ? '\n\n*Plan: ' + run.notes.join('; ') + '.*' : '') + (risky ? '\n\n*⚠ needs your permission — one EXECUTE approves them all.*' : '') + '\n\n*No changes have been made yet.*',
         intent: 'AGENT_PREVIEW', noPersona: true, confirm: { yes: 'EXECUTE', no: 'CANCEL', onConfirm: () => resolve(true), onCancel: () => resolve(false) } }));
       if (busy) await new Promise(r => { const t = setInterval(() => { if (!busy) { clearInterval(t); r(); } }, 50); });
       busy = true;
-      if (!go) { run.steps.forEach(s => { s.status = 'notrun'; }); finish(run); return { text: 'Cancelled — nothing was changed. (`' + run.id + '`)', intent: 'AGENT_RUN', noPersona: true }; }
+      if (!go || run.cancelled || store.get('jarvis.emergencyStopped', false)) { run.steps.forEach(s => { s.status = 'notrun'; }); finish(run); return { text: 'Cancelled — nothing was changed. (`' + run.id + '`)', intent: 'AGENT_RUN', noPersona: true }; }
       run.previewAccepted = true;
-      // The preview itself was "is this what you meant?" — reuse its EXECUTE click as the teach-me confirmation.
-      if (opts.learn) learnSave(opts.learn.text, { goal: run.goal, steps: run.steps });
     }
     // A visible way to interrupt a real multi-step run (only for AI-built plans — a split of known-safe
     // commands is normally near-instant, so a cancel button would just be noise for those).
@@ -724,9 +811,9 @@ const Agent = (() => {
     active.add(run); saveRun(recOf(run, true));
     run.beat = setInterval(() => saveRun(recOf(run, true)), 60e3);
     for (let i = 0; i < run.steps.length; i++) {
-      if (run.cancelled) { for (let j = i; j < run.steps.length; j++) run.steps[j].status = 'notrun'; break; }
+      if (run.cancelled || store.get('jarvis.emergencyStopped', false)) { run.cancelled = true; for (let j = i; j < run.steps.length; j++) run.steps[j].status = 'notrun'; break; }
       const s = run.steps[i];
-      const unmet = (s.needs || []).map(id => run.steps.find(x => x.id === id)).filter(d => d && ['failed', 'declined', 'blocked', 'notrun'].includes(d.status));
+      const unmet = (s.needs || []).map(id => run.steps.find(x => x.id === id)).filter(d => d && ['failed', 'declined', 'blocked', 'notrun', 'skipped'].includes(d.status));
       if (unmet.length) { s.status = 'notrun'; s.note = 'skipped — step ' + (run.steps.indexOf(unmet[0]) + 1) + ' (' + unmet[0].label + ') didn’t complete'; continue; }
       // A failed status probe, verification call, or unexpected handler exception must not strand the
       // execution record as RUNNING. Convert step-level exceptions into explicit failures and let the
@@ -741,7 +828,7 @@ const Agent = (() => {
       }
       saveRun(recOf(run, true));
       if (!run.unattended && run.steps.length > 1) setState('EXECUTING', run.id + ' · ' + (i + 1) + '/' + run.steps.length);
-      if (s.status === 'declined' || (s.status === 'failed' && opts.stopOnFail)) {
+      if (s.status === 'declined' || (['failed', 'blocked'].includes(s.status) && opts.stopOnFail)) {
         for (let j = i + 1; j < run.steps.length; j++) run.steps[j].status = 'notrun';
         break;
       }
@@ -801,10 +888,9 @@ const Agent = (() => {
       if (!j.ok) return failure(text, j.reason || (tool + ' is not available'));
       steps.push(fromTool(Object.assign({}, j.step, { id: 'step_' + (steps.length + 1) })));
     }
-    // locate → editor, locate → backend → frontend → browser. A project with no backend at all skips that step
-    // (status 'skipped', not failed), so a frontend-only project still starts; a backend that crashes stops the rest.
+    // The backend is optional for frontend-only projects. A backend that exists must start successfully.
     const [loc, , back, front, url] = steps;
-    steps[1].needs = [loc.id]; back.needs = [loc.id]; front.needs = [loc.id, back.id]; url.needs = [front.id];
+    steps[1].needs = [loc.id]; back.needs = [loc.id]; back.optional = true; front.needs = [loc.id, back.id]; url.needs = [front.id];
     return execute({ goal: 'Prepare the environment for ' + name, steps }, { source: 'planner', ms_route: tRoute, stopOnFail: false });
   }
 
@@ -1072,11 +1158,11 @@ const Agent = (() => {
   function learnedMatch(text) {
     return learnedList().find(e => e.phrase === learnedKey(text)) || null;
   }
-  function learnSave(text, plan) {
+  function learnSave(text, plan, review = false) {
     const phrase = learnedKey(text);
     const list = learnedList().filter(e => e.phrase !== phrase);
     list.push({ phrase, original: text, goal: plan.goal || '', steps: plan.steps.map(s => ({ tool: s.tool, args: s.args })),
-      label: plan.steps.map(s => s.label).join(', '), createdAt: Date.now(), uses: 0 });
+      review, label: plan.steps.map(s => s.label).join(', '), createdAt: Date.now(), uses: 0 });
     while (list.length > 200) list.shift();
     store.set(LEARNED_KEY, list);
   }
@@ -1087,7 +1173,35 @@ const Agent = (() => {
   // permission → verify) — an alias, never a stored tool call that could bypass the checks.
   const MISS_KEY = 'jarvis.misses', ALIAS_KEY = 'jarvis.aliases';
   const aliasList = () => store.get(ALIAS_KEY, []);
-  const aliasMatch = text => aliasList().find(a => a.phrase === learnedKey(text)) || null;
+  function correctionScope(text) {
+    const match = /^(?:open|launch|start|bring up|pull up) (?:the )?(.+)$/.exec(learnedKey(text).replace(/[?.!]+$/, ''));
+    if (!match) return '';
+    const target = match[1].replace(/ (?:in (?:my |the )?browser|on the web|web|website)$/, '');
+    const channel = target === match[1] ? 'default' : 'browser';
+    const entry = NLU.findApp(target) || NLU.findSite(target);
+    if (!entry?.names.includes(target)) return '';
+    return channel + ':' + (entry.k || entry.url);
+  }
+  function aliasMatch(text) {
+    const key = learnedKey(text);
+    const list = aliasList();
+    const exact = list.find(a => a.phrase === key);
+    if (exact) return exact;
+    const scope = correctionScope(text);
+    if (!scope) return null;
+    const matches = list.filter(a => a.scope === scope);
+    return matches.length === 1 ? matches[0] : null;
+  }
+  function forgetCommand(text) {
+    const key = learnedKey(text);
+    const aliases = aliasList().filter(a => a.phrase !== key);
+    const workflows = learnedList().filter(a => a.phrase !== key);
+    if (aliases.length === aliasList().length && workflows.length === learnedList().length) return false;
+    store.set(ALIAS_KEY, aliases);
+    store.set(LEARNED_KEY, workflows);
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.forgetExample(text);
+    return true;
+  }
   function recordMiss(text, how) {
     const phrase = learnedKey(text);
     if (!phrase || phrase.length < 3 || aliasMatch(text) || learnedMatch(text)) return;
@@ -1099,17 +1213,23 @@ const Agent = (() => {
   const missList = () => store.get(MISS_KEY, []).filter(m => !aliasMatch(m.original) && !learnedMatch(m.original)).reverse();
   const forgetMiss = phrase => store.set(MISS_KEY, store.get(MISS_KEY, []).filter(m => m.phrase !== phrase));
   // → { ok, text }
-  function teach(phrase, command) {
+  function teach(phrase, command, { correction = false } = {}) {
     const cmd = String(command || '').trim().replace(/^["']|["']$/g, '');
     const key = learnedKey(phrase);
     if (!cmd) return { ok: false, text: 'Tell me the command to run, e.g. "set volume to 30".' };
     if (learnedKey(cmd) === key) return { ok: false, text: 'That’s the same phrase — tell me a command I already understand.' };
-    if (aliasMatch(cmd)) return { ok: false, text: '“' + cmd + '” is itself a taught phrase — use the command it stands for.' };
+    if (aliasList().some(a => a.phrase === learnedKey(cmd) && a.phrase !== key)) return { ok: false, text: '“' + cmd + '” is itself a taught phrase — use the command it stands for.' };
     const list = aliasList().filter(a => a.phrase !== key);
-    list.push({ phrase: key, original: String(phrase).slice(0, 120), command: cmd.slice(0, 300), at: Date.now() });
+    list.push({ phrase: key, original: String(phrase).slice(0, 120), command: cmd.slice(0, 300), ...(correction ? { scope: correctionScope(phrase) } : {}), at: Date.now() });
     while (list.length > 100) list.shift();
     store.set(ALIAS_KEY, list); forgetMiss(key);
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.teach(phrase,cmd);
     return { ok: true, text: '✓ From now on, “' + phrase + '” means **' + cmd + '**. Say "forget what you’ve learned" to clear taught phrases.' };
+  }
+  function editAlias(phrase, command) {
+    const previous = aliasList().find(a => a.phrase === learnedKey(phrase));
+    if (!previous) return { ok:false, text:'I couldn’t find that learned phrase.' };
+    return teach(previous.original, command, { correction: !!previous.scope });
   }
   function forgetLearned(phrase) { store.set(LEARNED_KEY, learnedList().filter(e => e.phrase !== phrase)); }
   function forgetAllLearned() { store.set(LEARNED_KEY, []); store.set(ALIAS_KEY, []); }
@@ -1130,40 +1250,42 @@ const Agent = (() => {
       steps.push(fromTool(Object.assign({}, j.step, { id: 'step_' + (steps.length + 1) })));
     }
     const list = learnedList(); const rec = list.find(e => e.phrase === entry.phrase); if (rec) { rec.uses = (rec.uses || 0) + 1; store.set(LEARNED_KEY, list); }
-    return execute({ goal: entry.goal, steps }, { source: 'learned', stopOnFail: true });
+    return execute({ goal: entry.goal, steps }, { source: 'learned', stopOnFail: true, review: entry.review === true });
   }
   function failure(text, reason) {
     return { text: 'I couldn’t build a safe plan for that — ' + reason + '. Nothing was changed.', intent: 'AGENT_FAILED', noPersona: true,
       suggestions: ['Try: open VS Code, then start a 25 minute focus session'], actions: [{ label: 'RETRY', fn: () => handleUser(text, 'text') }, { label: 'JUST ANSWER IT', fn: () => { ctx.answerOnly = true; handleUser(text, 'text'); } }] };
   }
   // Ask the planner. Action requests never fall back to the chat model.
-  async function plan(text, tRoute) {
+  async function plan(text, tRoute, options = {}) {
     setState('PROCESSING', 'Planning…');
     const t0 = performance.now();
-    const j = await callTool('/agent/plan', { text, model: llm.model || undefined, context: typeof focusSummary === 'function' ? focusSummary() : '' });
+    const j = await callTool('/agent/plan', { text, groundTargets: true, model: llm.model || undefined, context: typeof focusSummary === 'function' ? focusSummary() : '',
+      failures: typeof AgentContext !== 'undefined' ? AgentContext.failureAdvice(store.get(RUNS_KEY, [])) : '',
+      taskMemory: store.get(RUNS_KEY, []).slice(-2).map(r => r.summary || '').filter(Boolean).join('\n').slice(0, 2400) });
     const ms = performance.now() - t0;
+    if (options.epoch !== undefined) {
+      const safety = await getJSON('/safety/status');
+      if (safety.stopped || safety.epoch !== options.epoch) return { text:'The workflow expired after emergency stop.', runStatus:'cancelled', noPersona:true };
+    }
+    if (j.ask) return {text:j.ask,clarify:true,noPersona:true};
     if (j.empty) return null;                                // the planner says it isn't an action → normal chat path
     if (!j.ok) {
       log('warn', 'plan rejected: ' + (j.reason || j.error) + ' (' + Math.round(ms) + 'ms)');
       return failure(text, j.reason || j.error || 'unknown problem');
     }
     const steps = j.plan.steps.map(fromTool);
-    // A single guessed step for a phrase the rules don't know: confirm the interpretation once — folding in
-    // the tool's own risk reason so there's one card, not two — then remember it for next time.
-    if (steps.length === 1 && !learnedMatch(text)) {
-      const s = steps[0];
-      busy = false; idleState();
-      const go = await new Promise(resolve => jarvisSay({
-        text: 'I don’t have a command for that yet — my best guess is: **' + s.label + '**.' + (s.tier !== 'safe' ? '\n*' + s.reason + '*' : '') + '\n\nRun it, and remember this phrase means this from now on?',
-        intent: 'AGENT_LEARN', noPersona: true,
-        confirm: { yes: 'YES, DO THAT', no: 'NO', onConfirm: () => resolve(true), onCancel: () => resolve(false) } }));
-      if (busy) await new Promise(r => { const t = setInterval(() => { if (!busy) { clearInterval(t); r(); } }, 50); });
-      busy = true;
-      if (!go) return { text: 'Okay — tell me what you meant and I’ll try again.', intent: 'AGENT_LEARN', noPersona: true };
-      learnSave(text, { goal: j.plan.goal, steps });
-      return execute({ goal: j.plan.goal, steps }, { source: 'learned-new', ms_route: tRoute, ms_plan: ms, stopOnFail: true, preApproved: true });
+    const workflow = { goal: j.plan.goal, steps: j.plan.steps.map((step, i) => ({ ...step, label: steps[i].label })) };
+    const result = await execute({ goal: j.plan.goal, steps }, { source: 'planner', ms_route: tRoute, ms_plan: ms, stopOnFail: true, review: true });
+    if (result.runStatus === 'completed' && steps.every(step => step.status === 'verified')) {
+      const phrase = options.phrase || text;
+      jarvisSay({ text: 'Save this verified workflow as **' + phrase + '**?', noPersona: true,
+        confirm: { yes: 'SAVE COMMAND', no: 'JUST THIS TIME', onConfirm: () => {
+          learnSave(phrase, workflow, true);
+          jarvisSay({ text: 'Saved **' + phrase + '**.', noPersona: true });
+        }, onCancel: () => {} } });
     }
-    return execute({ goal: j.plan.goal, steps }, { source: 'planner', ms_route: tRoute, ms_plan: ms, stopOnFail: true, learn: { text } });
+    return result;
   }
   // One tool call chosen by the chat model: validate on the server, gate it, run it, verify it.
   async function chatTool(tool, args, tRoute) {
@@ -1188,17 +1310,34 @@ const Agent = (() => {
     try { return await execute({ goal: cap(name), steps }, { source: 'routine', unattended: true }); }
     finally { if (typeof approvalsBlocked !== 'undefined') approvalsBlocked--; }
   }
-  // Background check after a single rule-engine open/close: never delays the reply; speaks up only on failure.
-  function watchSingle(p, prePromise) {
-    if (!/^(OPEN_APPLICATION|CLOSE_APPLICATION)$/.test(p.intent)) return;
-    const s = { intent: p.intent, args: p.args || {}, text: p.text };
+  // Give every direct command an honest receipt. Checks run after the acknowledgement so a slow OS query
+  // never delays the answer; actions without a reliable observer are explicitly marked unverified.
+  function watchSingle(p, prePromise, result, undoCountBefore) {
+    if (!p || !p.intent || /^(CONVERSATION|CANCELLED|CONFIRM|UNKNOWN|SYSTEM|AGENT_RUN)$/.test(p.intent)) return null;
+    const s = { intent: p.intent, args: p.args || {}, text: p.text || p.original || '' };
+    const one = Array.isArray(result) ? result[0] : result;
+    const id = typeof ActionReceipts !== 'undefined' ? ActionReceipts.begin(s.text, s.intent, one && one.text,
+      { repeatable: s.intent !== 'OLLAMA_MODELS' }) : null;
+    const undoCountAfter = typeof Undo !== 'undefined' ? Undo.size() : 0;
+    const undoLabelAtStart = typeof Undo !== 'undefined' ? Undo.peek() : '';
+    if (one && id) one.receiptId = id;
+    const irreversible = /^(SHUTDOWN|RESTART|SLEEP|LOCK|GIT_COMMIT|SEND_MESSAGE|CALL|DELETE|ERASE|WIPE)$/.test(s.intent);
+    const undoable = !irreversible && Number.isFinite(undoCountBefore) && undoCountAfter > undoCountBefore && !!undoLabelAtStart;
     (async () => {
-      const pre = await prePromise;
-      if (!pre || !pre.app) return;
-      const v = await verify(s, null, pre);
-      log(v.status === 'failed' ? 'warn' : 'agent', 'check: ' + (v.note || v.status));
-      if (v.status === 'failed') jarvisSay({ text: '⚠ ' + cap(v.note) + '.', intent: 'AGENT_CHECK', noPersona: true });
+      let v;
+      if (one && (one.error || (one.op?.kind !== 'ollama_inventory' && /^(?:I couldn’t|I could not|I can't|Failed to|Error:)/i.test(String(one.text || ''))))) v = { status: 'failed', note: String(one.error || one.text).slice(0, 220) };
+      else {
+        const pre = prePromise ? await prePromise : null;
+        v = await verify(s, one, pre);
+        if (v.status === 'unverified' && !v.note) v.note = 'JARVIS replied, but this action has no direct completion check yet.';
+      }
+      v.undoable = undoable;
+      v.undoLabel = undoable ? undoLabelAtStart : '';
+      if (id && typeof ActionReceipts !== 'undefined') ActionReceipts.update(id, v);
+      log(v.status === 'failed' ? 'warn' : 'agent', 'receipt: ' + (v.note || v.status));
+      if (v.status === 'failed' && s.intent !== 'OLLAMA_MODELS') jarvisSay({ text: '⚠ I tried to ' + s.text + ', but the check failed: ' + v.note + '.', intent: 'AGENT_CHECK', noPersona: true, noTTS: true });
     })();
+    return id;
   }
   function preSingle(p) {
     if (!/^(OPEN_APPLICATION|CLOSE_APPLICATION)$/.test(p.intent)) return null;
@@ -1255,8 +1394,8 @@ const Agent = (() => {
     }
   }
   { const t = setTimeout(reportInterrupted, 4000), t2 = setInterval(reportInterrupted, 60e3); if (t && t.unref) { t.unref(); t2.unref(); } }
-  return { cancel, sweepInterrupted, recoverySummary, active: () => [...active].map(r => r.id), route, parts, optimize, splitGoal, annotate, DISTRACTORS, isAction, wantsAction, isQuestion, execute, handleMulti, plan, chatTool, runUnattended, watchSingle, preSingle, history, formatRun, inspect, registry, tierFor, lastRuns, envGoal, prepareEnvironment, retryableSteps,
-    learnedMatch, learnSave, runLearned, learnedSummary, forgetAllLearned, learnedCount, recordMiss, missList, forgetMiss, aliasMatch, teach, learnGoal, learnLanguage,
+  return { fromTool, cancel, sweepInterrupted, recoverySummary, active: () => [...active].map(r => r.id), route, parts, optimize, splitGoal, annotate, DISTRACTORS, isAction, wantsAction, isQuestion, execute, handleMulti, plan, chatTool, runUnattended, watchSingle, preSingle, history, formatRun, inspect, registry, tierFor, lastRuns, envGoal, prepareEnvironment, retryableSteps,
+    learnedMatch, learnSave, runLearned, learnedSummary, forgetAllLearned, learnedCount, recordMiss, missList, forgetMiss, aliasMatch, teach, editAlias, forgetCommand, learnGoal, learnLanguage,
     createProjectGoal, createProject, explainLastAction, LEARN_LANG_MAP,
     designPromptGoal, buildTcreiPrompt, DESIGN_PROMPT_QUESTIONS, DESIGN_PROMPT_STEPS,
     GUIDED_FLOWS, matchGuidedFlow };

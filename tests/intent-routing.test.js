@@ -1,0 +1,97 @@
+'use strict';
+const a=require('./lib/assertions')('intent-routing');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),vm=require('node:vm');
+const {createRouting,cosine}=require('../intent-routing');
+(async()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'jarvis-intent-'));
+ const control=require('../task-control').createControl();
+ const registry=require('../agent-tools')({APPS:{chrome:{name:'Chrome'}},safePath:x=>x,llm:{},DEFAULT_MODEL:'fixture'});
+ let tick;let now=1000000,answer={tool:'create_folder',args:{name:'DBMS'},confidence:.99},calls=0;
+ const service=createRouting({root,registry,control,now:()=>now,schedule:fn=>{tick=fn;return {unref(){}};},unschedule(){},defaultModel:'fixture',llm:{complete:async request=>{calls++;a.ok(request.system.includes('create_folder')&&request.system.includes('close_app'));return JSON.stringify(answer);}},examples:[{text:'make a folder',intent:'CREATE_FOLDER'},{text:'show tasks',intent:'LIST_TODOS'}],embed:async texts=>texts.map(t=>/folder|directory/i.test(t)?[1,0]:[0,1])});
+ try{
+  a.equal(service.status().history,false);a.equal(service.record({}).recorded,false);
+  a.equal(fs.existsSync(path.join(root,'.intent-events.jsonl')),false);
+  a.equal(cosine([1,0],[1,0]),1);a.equal(cosine([1],[1,0]),-1);a.equal(cosine([NaN],[1]),-1);
+  await service.build();a.equal(service.status().index.ready,true);
+  const semantic=await service.search('make me a directory');a.equal(semantic.candidates[0].intent,'CREATE_FOLDER');a.equal(semantic.confident,true);
+  const routed=await service.resolve({text:'make me a directory named DBMS'});a.equal(routed.kind,'tool');a.equal(routed.step.intent,'CREATE_FOLDER');a.equal(routed.needsReview,true);a.equal(routed.step.tier,'safe');
+  a.equal((await service.resolve({text:'make me a directory'})).missing[0],'name','a model cannot invent a plausible missing name');
+  answer={tool:'create_folder',args:{},confidence:.99};a.equal((await service.resolve({text:'make me a directory'})).missing[0],'name');
+  answer={tool:'invented',args:{},confidence:1};a.equal((await service.resolve({text:'perform the thing'})).kind,'ask');
+  answer={tool:'create_folder',args:{name:'../escape'},confidence:1};a.equal((await service.resolve({text:'make me a directory'})).kind,'ask');
+  answer={tool:'create_folder',args:{name:'DBMS',shell:'rm -rf'},confidence:1};a.equal((await service.resolve({text:'make me a directory'})).kind,'ask');
+  answer={tool:'close_app',args:{app:'chrome'},confidence:.7};a.equal((await service.resolve({text:'put chrome away'})).kind,'ask');
+  answer={tool:'close_app',args:{app:'chrome'},confidence:.99};const risky=await service.resolve({text:'put chrome away'});a.equal(risky.kind,'tool');a.equal(risky.step.tier,'confirm');a.equal(risky.needsReview,true);
+  const before=calls;a.equal((await service.resolve({text:'could you send an email to my boss?'})).kind,'ask');a.equal(calls,before);
+  a.equal((await service.resolve({text:'what is a directory?'})).kind,'chat');a.equal(calls,before);
+  a.equal((await service.resolve({text:'Can this laptop dim its screen?'})).kind,'chat');
+  a.equal(calls,before,'capability questions reach chat without proposing a device change');
+  answer={tool:'list_todos',args:{},confidence:.99};a.equal((await service.resolve({text:'What tasks are still on my plate?'})).kind,'tool','an interrogative command can reach the structured router');
+  answer={tool:'constructor',args:{},confidence:1};a.equal((await service.resolve({text:'perform this action'})).kind,'ask','inherited properties are not registered tools');
+  answer={tool:'set_volume',args:{level:30},confidence:.95};
+  a.equal((await service.resolve({text:'Would you mind setting the laptop volume to 30?'})).step.tool,'set_volume');
+  a.ok((await service.resolve({text:'It is too loud in here'})).ask.startsWith('Do you mean the laptop volume?'));
+  const clarified = await service.resolve({text:'It is too loud in here\nClarification: yes, 30%'});
+  a.equal(clarified.step.args.level,30);
+  a.equal(clarified.needsReview,true);
+  a.equal((await service.resolve({text:'It is too loud in here\nClarification: yes\nClarification: 25%'})).step.args.level,25);
+  answer={plan:true};
+  a.equal((await service.resolve({text:'Get me ready for my DBMS demo'})).kind,'plan');
+  answer={wrongShape:true};
+  a.equal((await service.resolve({text:'Could you set up my demo by starting a timer?'})).kind,'plan','an explicit goal can reach the reviewed planner when the router reply is malformed');
+  const callsBeforeWorkflow = calls;
+  a.equal((await service.resolve({text:'Could you set up my demo by putting the volume at 30 and starting a five minute timer?'})).kind,'plan');
+  a.equal(calls,callsBeforeWorkflow,'an explicit multi-step goal does not wait for a second model decision');
+  const plannerRoutes = new Map();
+  let plannedStep={tool:'open_app',args:{app:'chrome'}};
+  const planner = require('../agent-tools')({APPS:{chrome:{name:'Chrome'}},safePath:x=>x,
+    llm:{complete:async()=>JSON.stringify({goal:'Prepare demo',steps:[plannedStep]})}});
+  planner.routes({get(){},post(route,handler){plannerRoutes.set(route,handler);}});
+  const requestPlan = async text => {
+    let result;
+    await plannerRoutes.get('/api/agent/plan')({body:{text,groundTargets:true}},{json(body){result=body;}});
+    return result;
+  };
+  a.ok((await requestPlan('Prepare my demo')).ask.includes('specify app'),'a schema-valid but unspecified app triggers clarification');
+  a.equal((await requestPlan('Prepare my demo and open Chrome')).plan.steps[0].args.app,'chrome');
+  plannedStep={tool:'set_timer',args:{seconds:300,label:'invented label'}};
+  a.deepEqual((await requestPlan('Start a five minute timer')).plan.steps[0].args,{seconds:300},'a planner removes optional invented timer labels');
+  a.equal((await service.resolve({text:'delete everything except notes'})).kind,'ask');
+  service.configure({enabled:true,history:true});
+  service.record({id:'turn-prototype-1',text:'fixture',intent:'__proto__',route:'constructor',signals:{constructor:true},outcome:'answer'});
+  a.equal(service.status().thresholds.__proto__.observed,1,'telemetry keys are data, not inherited object properties');
+  a.equal(service.report().routes.constructor.observed,1);
+  a.equal(service.report().signals.constructor.observed,1);
+  a.equal(Object.prototype.observed,undefined,'telemetry cannot mutate Object.prototype');
+  service.feedback({id:'turn-prototype-1',signal:'declined'});
+  a.equal(service.report().routes.constructor.corrections,0,'declining an action is not a confirmed classifier mistake');
+  a.equal(service.report().routes.constructor.weakSignals,1);
+  service.record({id:'turn-approved-001',text:'what remains on my plate',intent:'LIST_TODOS',confidence:.9,route:'semantic → structured router',outcome:'pending'});
+  service.feedback({id:'turn-approved-001',signal:'accepted'});a.equal(service.status().personalExamples,1,'approved safe interpretations enter the semantic corpus');
+  a.equal(fs.existsSync(path.join(root,'.intent-vectors.json')),false,'a changed personal corpus invalidates the old vector cache');
+  service.record({id:'turn-risky-0001',text:'put chrome away',intent:'CLOSE_APPLICATION',confidence:.99,route:'semantic → structured router',outcome:'pending'});
+  service.feedback({id:'turn-risky-0001',signal:'accepted'});a.equal(service.status().personalExamples,1,'a risky interpretation cannot become a learned safe exemplar');
+  service.feedback({id:'turn-approved-001',signal:'correction'});a.equal(service.status().personalExamples,0,'a confirmed mistake removes the personal exemplar');
+  service.record({id:'turn-test-0001',text:'password=private-fixture-secret',intent:'CREATE_FOLDER',confidence:.99,route:'TOOL',outcome:'unverified',args:{password:'NEVER_STORED'}});
+  const stored=fs.readFileSync(path.join(root,'.intent-events.jsonl'),'utf8');a.ok(!stored.includes('private-fixture-secret')&&!stored.includes('NEVER_STORED'));a.ok(stored.includes('REDACTED'));
+  a.equal(service.record({id:'turn-test-0001'}).recorded,false);
+  service.feedback({id:'turn-test-0001',signal:'correction'});a.ok(service.status().thresholds.CREATE_FOLDER.threshold>.85);a.equal(service.status().personalExamples,0);
+  answer={tool:'create_folder',args:{name:'DBMS'},confidence:.9};
+  a.equal((await service.resolve({text:'make me a directory named DBMS'})).kind,'ask','adverse reviewed outcomes raise this intent threshold');
+  service.feedback({id:'turn-test-0001',signal:'undo'});a.equal(service.status().personalExamples,0);a.equal(service.report().misses.find(e=>e.signal==='correction').confirmedMistake,true);
+  a.throws(()=>service.teach({text:'put it away',command:'close chrome',confirmed:true}),/safe-tier/);
+  a.throws(()=>service.teach({text:'my tasks please',command:'show my tasks',confirmed:false}),/Review/);
+  service.teach({text:'my obligations please',command:'show my tasks',confirmed:true});a.equal(service.status().personalExamples,1);await service.build();
+  now+=31000;a.equal(service.feedback({id:'turn-test-0001',signal:'rephrase'}).recorded,false);
+  now+=7*86400000;tick();a.equal(fs.existsSync(path.join(root,'.intent-weekly.json')),true);a.equal(JSON.parse(fs.readFileSync(path.join(root,'.intent-weekly.json'),'utf8')).automaticRuleChanges,false);
+  now+=31*86400000;service.record({id:'turn-test-0002',text:'fresh',intent:'LIST_TODOS',outcome:'answer'});a.equal(service.status().events,1);
+  service.clear();a.equal(service.status().history,false);a.equal(service.status().personalExamples,0);a.equal(fs.existsSync(path.join(root,'.intent-events.jsonl')),false);a.equal(fs.existsSync(path.join(root,'.intent-vectors.json')),false);
+  control.stop();await a.rejects(()=>service.resolve({text:'make me a directory'}),/stop/i);control.resume();
+  // Reordering the rule table must not change specific interpretations.
+  const src=fs.readFileSync(path.join(__dirname,'..','nlu.js'),'utf8'),box={};vm.runInNewContext(src.replace('const TOOL_COUNT =','R.reverse();const TOOL_COUNT =')+';this.NLU=NLU;',box);
+  for(const text of ['good job','resume','open my dbms notes','remember to water plants in 2 hours','mark cn absent yesterday','5 gb to mb']){
+   const left=registry.NLU.classify(registry.NLU.normalize(text,'jarvis'),{}),right=box.NLU.classify(box.NLU.normalize(text,'jarvis'),{});a.equal(left.intent,right.intent,'rule-table order must not choose the intent: '+text);
+  }
+  a.report();
+ }finally{service.close();fs.rmSync(root,{recursive:true,force:true});}
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -1,5 +1,5 @@
 'use strict';
-const assert = require('node:assert/strict');
+const assert = require('./lib/assertions')('calling-service');
 const { createCallingService, escapeXml, cleanMessage, isQuietHours } = require('../calling-service');
 
 (async () => {
@@ -32,8 +32,10 @@ const { createCallingService, escapeXml, cleanMessage, isQuietHours } = require(
   assert.equal(result.status, 'queued');
   assert.equal(result.to.endsWith('0101'), true);
   assert.equal(requests.length, 1);
-  assert.match(requests[0].form, /Twiml=/);
-  assert.match(decodeURIComponent(requests[0].form), /Assignment due &lt;tomorrow&gt; &amp; check/);
+  const form = new URLSearchParams(requests[0].form);
+  assert.equal(form.get('To'), env.JARVIS_CALL_TO_NUMBER);
+  assert.equal(form.get('From'), env.JARVIS_TWILIO_FROM_NUMBER);
+  assert.equal(form.get('Twiml'), '<Response><Say>Assignment due &lt;tomorrow&gt; &amp; check.</Say><Pause length="1"/></Response>');
   await assert.rejects(() => service.call({ message: '   ' }), e => e.code === 'CALL_MESSAGE_REQUIRED');
 
   const disabled = createCallingService({ env: { ...env, JARVIS_CALL_ON_REMINDERS: 'false' }, request: async () => { throw new Error('must not call'); } });
@@ -53,5 +55,5 @@ const { createCallingService, escapeXml, cleanMessage, isQuietHours } = require(
   const missing = createCallingService({ env: {} });
   assert.equal(missing.status().enabled, false);
   await assert.rejects(() => missing.call({ message: 'Hello' }), e => e.code === 'CALLING_NOT_CONFIGURED');
-  console.log('calling-service: configuration, safe TwiML, opt-in, quiet hours and rate-limit cases defined');
+  assert.report();
 })().catch(error => { console.error(error); process.exitCode = 1; });

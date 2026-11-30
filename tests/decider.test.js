@@ -173,12 +173,27 @@ for (const t of ['search for my notes', 'explain deadlock according to my notes'
   const clearAction = route('open chrome');
   check('Policy', 'unambiguous safe commands do not trigger review', !clearAction.needsReview && clearAction.route === 'TOOL', JSON.stringify({ route: clearAction.route, needsReview: clearAction.needsReview }));
 }
-// Regression guard: the UI execution path must consume Decider.needsReview before executeTool.
-// This catches accidental removal of the enforcement gate even when routing unit tests still pass.
+// Exercise the actual UI gate, not a particular spelling of its tier filter.
 {
-  const script = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
-  check('Execution gate', 'risky actions are held for confirmation when decision.needsReview is true',
-    /decision\.needsReview[\s\S]{0,500}Agent\.tierFor[\s\S]{0,500}await deliver\([\s\S]{0,700}return;[\s\S]{0,180}Medium confidence on something SPOKEN/.test(script),
-    'expected policy review gate before tool execution');
+ const sig=Decider.signals('open chrome',{intent:'OPEN_APPLICATION',confidence:.95});
+ const measured=Decider.decide(sig,{online:false,aiReady:true,intentEvidence:{OPEN_APPLICATION:{labeled:10,reliability:.6,threshold:.94}}});
+ check('Calibration','reviewed adverse evidence lowers route confidence and requires review',measured.confidence===.6&&measured.needsReview&&measured.confidenceBasis.reviewedLabels===10);
+ const limited=Decider.decide(sig,{online:false,aiReady:true,intentEvidence:{OPEN_APPLICATION:{labeled:2,reliability:.1,threshold:.85}}});
+ check('Calibration','insufficient reviewed labels are not presented as calibrated probabilities',limited.confidenceBasis.reliability===null&&limited.confidence===limited.priorConfidence);
 }
-done();
+// Both safe and confirm-tier ambiguous actions must stop before execution.
+(async()=>{
+ const script=fs.readFileSync(path.join(__dirname,'..','script.js'),'utf8');
+ const start=script.indexOf('    if (!wantsLLM && decision.needsReview');
+ const end=script.indexOf('    // Medium confidence',start);
+ if(start<0||end<0)throw Error('UI review gate missing');
+ const run=new Function('decision','p','ctx','deliver','Agent','return (async()=>{const wantsLLM=false,CONFIRM_GATE={},norm={text:"ambiguous command"},Persona={sir:()=>"sir"};const traceRoute=()=>{};'+script.slice(start,end)+';return "executed";})()');
+ for(const tier of ['safe','confirm']){
+  const ctx={};let asks=0;
+  const out=await run({needsReview:true,actionConflict:false},{intent:'OPEN_APPLICATION'},ctx,async()=>asks++,{tierFor:()=>[tier]});
+  check('Execution gate',tier+' ambiguous actions are held before tool execution',out!=='executed'&&asks===1&&ctx.pending?.intent==='CONFIRM_INTENT');
+ }
+ const out=await run({needsReview:false},{intent:'OPEN_APPLICATION'},{},async()=>{throw Error('Unexpected review')},{tierFor:()=>['safe']});
+ check('Execution gate','clear commands retain the immediate path',out==='executed');
+ done();
+})().catch(e=>{console.error(e);process.exitCode=1;});

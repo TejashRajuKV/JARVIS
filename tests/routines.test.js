@@ -55,7 +55,7 @@ const tick = () => new Promise(r => setTimeout(r, 10));
   R.runById(a.id); await tick();
   check('run: the first routine starts', runs.join() === 'alpha' && ctx.busy === true);
   R.runById(b.id); R.runById(c.id); R.runById(b.id);
-  check('run: routines due while one runs wait in line, each once, in the order they were due', R.waiting.join() === [b.id, c.id].join(), R.waiting);
+  check('run: routines due while one runs wait in line, each once, in the order they were due', R.waiting.map(x => x.id).join() === [b.id, c.id].join() && R.waiting.every(x => x.scheduled === false), R.waiting);
   check('run: …and say so in the log', logs.some(l => /beta.*waits/.test(l[1])));
   release(); await tick(); await tick();
   check('run: when the first ends, its result is said and the next starts', said.some(m => /ran alpha/.test(m.text)) && runs.join() === 'alpha,beta', runs);
@@ -64,6 +64,13 @@ const tick = () => new Promise(r => setTimeout(r, 10));
   release(); await tick(); await tick();
   check('run: all three were said, nothing was dropped, and JARVIS is free again', said.filter(m => /^ran (alpha|beta|gamma)/.test(m.text)).length === 3 && ctx.busy === false);
   check('run: a routine id that no longer exists does nothing', (R.runById('nope'), runs.length === 3));
+  ctx.busy = true;
+  await R.runById(b.id, true);
+  ctx.busy = false;
+  R.drain();
+  await tick();
+  check('run: an occurrence queued during chat starts when chat releases the executor', runs.at(-1) === 'beta' && runs.length === 4);
+  release(); await tick(); await tick();
 
   {
   // ---- the builder (NEW / EDIT in the Tasks tab): what SAVE does

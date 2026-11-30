@@ -1,0 +1,1578 @@
+{
+  "version": 1,
+  "source": "tests/coverage.test.js",
+  "examples": [
+    {
+      "intent": "GREETING",
+      "text": "hello"
+    },
+    {
+      "intent": "GREETING",
+      "text": "good morning"
+    },
+    {
+      "intent": "GOODNIGHT",
+      "text": "good night"
+    },
+    {
+      "intent": "GOODNIGHT",
+      "text": "going to sleep"
+    },
+    {
+      "intent": "HOME",
+      "text": "i'm home"
+    },
+    {
+      "intent": "HOME",
+      "text": "back again"
+    },
+    {
+      "intent": "PRAISE",
+      "text": "well done"
+    },
+    {
+      "intent": "PRAISE",
+      "text": "you're awesome"
+    },
+    {
+      "intent": "INSULT",
+      "text": "you're useless"
+    },
+    {
+      "intent": "INSULT",
+      "text": "shut up"
+    },
+    {
+      "intent": "HOW_ARE_YOU",
+      "text": "how are you"
+    },
+    {
+      "intent": "HOW_ARE_YOU",
+      "text": "how's it going"
+    },
+    {
+      "intent": "IDENTITY",
+      "text": "who are you"
+    },
+    {
+      "intent": "IDENTITY",
+      "text": "introduce yourself"
+    },
+    {
+      "intent": "JOKE",
+      "text": "tell me a joke"
+    },
+    {
+      "intent": "JOKE",
+      "text": "make me laugh"
+    },
+    {
+      "intent": "THANKS",
+      "text": "thanks"
+    },
+    {
+      "intent": "THANKS",
+      "text": "thank you so much"
+    },
+    {
+      "intent": "NEGATED",
+      "text": "don't lock the screen"
+    },
+    {
+      "intent": "NEGATED",
+      "text": "never open chrome"
+    },
+    {
+      "intent": "GOODBYE",
+      "text": "bye"
+    },
+    {
+      "intent": "GOODBYE",
+      "text": "see you"
+    },
+    {
+      "intent": "HELP",
+      "text": "what can you do"
+    },
+    {
+      "intent": "HELP",
+      "text": "help"
+    },
+    {
+      "intent": "PERSONA_SET",
+      "text": "switch to friday"
+    },
+    {
+      "intent": "PERSONA_SET",
+      "text": "switch back to jarvis"
+    },
+    {
+      "intent": "THEME_SET",
+      "text": "switch to gold theme"
+    },
+    {
+      "intent": "THEME_SET",
+      "text": "change the hud colour to violet"
+    },
+    {
+      "intent": "CHAT_MEMORY",
+      "text": "what were we talking about"
+    },
+    {
+      "intent": "CHAT_MEMORY",
+      "text": "where were we"
+    },
+    {
+      "intent": "REGENERATE",
+      "text": "regenerate"
+    },
+    {
+      "intent": "REGENERATE",
+      "text": "give me a different answer"
+    },
+    {
+      "intent": "DELETE_LAST_MSG",
+      "text": "delete my last message"
+    },
+    {
+      "intent": "DELETE_LAST_MSG",
+      "text": "unsend that"
+    },
+    {
+      "intent": "GET_TIME",
+      "text": "what time is it"
+    },
+    {
+      "intent": "GET_TIME",
+      "text": "current time"
+    },
+    {
+      "intent": "GET_DATE",
+      "text": "what's the date today"
+    },
+    {
+      "intent": "GET_DATE",
+      "text": "which day is it"
+    },
+    {
+      "intent": "BRIEFING",
+      "text": "give me my briefing"
+    },
+    {
+      "intent": "BRIEFING",
+      "text": "morning report"
+    },
+    {
+      "intent": "RECALL_NAME",
+      "text": "what's my name"
+    },
+    {
+      "intent": "RECALL_NAME",
+      "text": "do you know my name"
+    },
+    {
+      "intent": "SET_NAME",
+      "text": "my name is tejas"
+    },
+    {
+      "intent": "SET_NAME",
+      "text": "call me boss"
+    },
+    {
+      "intent": "RECALL_ALL",
+      "text": "what do you remember about me"
+    },
+    {
+      "intent": "RECALL_ALL",
+      "text": "show my memories"
+    },
+    {
+      "intent": "FORGET",
+      "text": "forget that i like tea"
+    },
+    {
+      "intent": "FORGET",
+      "text": "delete memory 2"
+    },
+    {
+      "intent": "REMEMBER",
+      "text": "remember that my exam is in december"
+    },
+    {
+      "intent": "REMEMBER",
+      "text": "keep in mind i use linux"
+    },
+    {
+      "intent": "SET_CITY",
+      "text": "my city is bengaluru"
+    },
+    {
+      "intent": "SET_CITY",
+      "text": "i live in hyderabad"
+    },
+    {
+      "intent": "LEARN_LIST",
+      "text": "what have you learned"
+    },
+    {
+      "intent": "LEARN_LIST",
+      "text": "show my taught commands"
+    },
+    {
+      "intent": "LEARN_FORGET_ALL",
+      "text": "forget everything you've learned"
+    },
+    {
+      "intent": "LEARN_FORGET_ALL",
+      "text": "clear learned commands"
+    },
+    {
+      "intent": "MISSES_LIST",
+      "text": "what didn't you understand"
+    },
+    {
+      "intent": "MISSES_LIST",
+      "text": "show missed phrases"
+    },
+    {
+      "intent": "WHY_ACTION",
+      "text": "why did you do that"
+    },
+    {
+      "intent": "WHY_ACTION",
+      "text": "why was that permission needed"
+    },
+    {
+      "intent": "AGENT_HISTORY",
+      "text": "what did you just do"
+    },
+    {
+      "intent": "AGENT_HISTORY",
+      "text": "show my last runs"
+    },
+    {
+      "intent": "AGENT_INSPECT",
+      "text": "inspect the last run"
+    },
+    {
+      "intent": "AGENT_INSPECT",
+      "text": "inspect agt-20260930-021"
+    },
+    {
+      "intent": "AGENT_INSPECT",
+      "text": "show run details"
+    },
+    {
+      "intent": "UNDO_TASK",
+      "text": "undo that task"
+    },
+    {
+      "intent": "UNDO_TASK",
+      "text": "undo the whole plan"
+    },
+    {
+      "intent": "UNDO_TASK",
+      "text": "roll back the last task"
+    },
+    {
+      "intent": "UNDO_TASK",
+      "text": "undo everything you just did"
+    },
+    {
+      "intent": "OPEN_APPLICATION",
+      "text": "open chrome"
+    },
+    {
+      "intent": "OPEN_APPLICATION",
+      "text": "launch vs code"
+    },
+    {
+      "intent": "OPEN_APPLICATION",
+      "text": "go to leetcode"
+    },
+    {
+      "intent": "OPEN_APPLICATION",
+      "text": "Open the Smart India hackathon website"
+    },
+    {
+      "intent": "OPEN_APPLICATION",
+      "text": "open sih website"
+    },
+    {
+      "intent": "OPEN_APPLICATION",
+      "text": "open the official leetcode website"
+    },
+    {
+      "intent": "CLOSE_APPLICATION",
+      "text": "close chrome"
+    },
+    {
+      "intent": "CLOSE_APPLICATION",
+      "text": "quit spotify"
+    },
+    {
+      "intent": "CONTEXT_CLOSE",
+      "text": "close it"
+    },
+    {
+      "intent": "CONTEXT_CLOSE",
+      "text": "kill that"
+    },
+    {
+      "intent": "VOLUME_SET",
+      "text": "set volume to 30"
+    },
+    {
+      "intent": "VOLUME_SET",
+      "text": "volume 30"
+    },
+    {
+      "intent": "VOLUME_UP",
+      "text": "volume up"
+    },
+    {
+      "intent": "VOLUME_UP",
+      "text": "louder"
+    },
+    {
+      "intent": "VOLUME_DOWN",
+      "text": "volume down"
+    },
+    {
+      "intent": "VOLUME_DOWN",
+      "text": "too loud"
+    },
+    {
+      "intent": "VOLUME_MUTE",
+      "text": "mute"
+    },
+    {
+      "intent": "VOLUME_MUTE",
+      "text": "unmute"
+    },
+    {
+      "intent": "BRIGHTNESS",
+      "text": "set brightness to 50"
+    },
+    {
+      "intent": "BRIGHTNESS",
+      "text": "dim the screen"
+    },
+    {
+      "intent": "DARK_MODE",
+      "text": "dark mode"
+    },
+    {
+      "intent": "DARK_MODE",
+      "text": "switch windows to light"
+    },
+    {
+      "intent": "RADIO",
+      "text": "turn off bluetooth"
+    },
+    {
+      "intent": "RADIO",
+      "text": "wifi on"
+    },
+    {
+      "intent": "POWER_PLAN",
+      "text": "battery saver"
+    },
+    {
+      "intent": "POWER_PLAN",
+      "text": "high performance mode"
+    },
+    {
+      "intent": "DISPLAY_OFF",
+      "text": "turn off the display"
+    },
+    {
+      "intent": "DISPLAY_OFF",
+      "text": "switch off the screen"
+    },
+    {
+      "intent": "WINDOW_LAYOUT",
+      "text": "snap chrome to the left"
+    },
+    {
+      "intent": "WINDOW_LAYOUT",
+      "text": "maximize chrome"
+    },
+    {
+      "intent": "SHOW_DESKTOP",
+      "text": "show desktop"
+    },
+    {
+      "intent": "SHOW_DESKTOP",
+      "text": "minimize everything"
+    },
+    {
+      "intent": "OPEN_KNOWN_FOLDER",
+      "text": "open downloads"
+    },
+    {
+      "intent": "OPEN_KNOWN_FOLDER",
+      "text": "open my pictures"
+    },
+    {
+      "intent": "SCREENSHOT",
+      "text": "take a screenshot"
+    },
+    {
+      "intent": "SCREENSHOT",
+      "text": "capture my screen"
+    },
+    {
+      "intent": "SCREEN_READ",
+      "text": "read my screen"
+    },
+    {
+      "intent": "SCREEN_READ",
+      "text": "what's on my screen"
+    },
+    {
+      "intent": "SCREEN_EXPLAIN",
+      "text": "explain the error on my screen"
+    },
+    {
+      "intent": "SCREEN_EXPLAIN",
+      "text": "what's wrong with the code on my screen"
+    },
+    {
+      "intent": "SCREEN_EXPLAIN",
+      "text": "analyse my second tab"
+    },
+    {
+      "intent": "SCREEN_EXPLAIN",
+      "text": "what is in my browser"
+    },
+    {
+      "intent": "SCREEN_EXPLAIN",
+      "text": "explain this web page"
+    },
+    {
+      "intent": "SYS_LOCK",
+      "text": "lock the screen"
+    },
+    {
+      "intent": "SYS_LOCK",
+      "text": "lock my laptop"
+    },
+    {
+      "intent": "SYS_SLEEP",
+      "text": "sleep"
+    },
+    {
+      "intent": "SYS_SLEEP",
+      "text": "put the computer to sleep"
+    },
+    {
+      "intent": "SYS_SHUTDOWN",
+      "text": "shut down"
+    },
+    {
+      "intent": "SYS_SHUTDOWN",
+      "text": "turn off the computer"
+    },
+    {
+      "intent": "SYS_RESTART",
+      "text": "restart"
+    },
+    {
+      "intent": "SYS_RESTART",
+      "text": "reboot the laptop"
+    },
+    {
+      "intent": "SYS_CANCEL_SHUTDOWN",
+      "text": "cancel the shutdown"
+    },
+    {
+      "intent": "SYS_CANCEL_SHUTDOWN",
+      "text": "don't restart"
+    },
+    {
+      "intent": "SYS_BATTERY",
+      "text": "battery"
+    },
+    {
+      "intent": "SYS_BATTERY",
+      "text": "am i charging"
+    },
+    {
+      "intent": "CHARGER_ALERTS",
+      "text": "tell me when the charger is connected"
+    },
+    {
+      "intent": "CHARGER_ALERTS",
+      "text": "stop charger announcements"
+    },
+    {
+      "intent": "SYS_CPU",
+      "text": "cpu usage"
+    },
+    {
+      "intent": "SYS_CPU",
+      "text": "how busy is the processor"
+    },
+    {
+      "intent": "SYS_RAM",
+      "text": "ram usage"
+    },
+    {
+      "intent": "SYS_RAM",
+      "text": "how much memory is free"
+    },
+    {
+      "intent": "SYS_DISK",
+      "text": "disk space"
+    },
+    {
+      "intent": "SYS_DISK",
+      "text": "how much storage is left"
+    },
+    {
+      "intent": "SYS_OS",
+      "text": "what os am i on"
+    },
+    {
+      "intent": "SYS_OS",
+      "text": "windows version"
+    },
+    {
+      "intent": "SYS_ALL",
+      "text": "system info"
+    },
+    {
+      "intent": "SYS_ALL",
+      "text": "how's my laptop doing"
+    },
+    {
+      "intent": "SYS_NETWORK",
+      "text": "what's my ip"
+    },
+    {
+      "intent": "SYS_NETWORK",
+      "text": "which wifi am i connected to"
+    },
+    {
+      "intent": "SYS_PROCESSES",
+      "text": "what's running"
+    },
+    {
+      "intent": "SYS_PROCESSES",
+      "text": "what's eating my ram"
+    },
+    {
+      "intent": "SYSTEM_STATE",
+      "text": "system status"
+    },
+    {
+      "intent": "SYSTEM_STATE",
+      "text": "status"
+    },
+    {
+      "intent": "DIAGNOSTICS",
+      "text": "run diagnostics"
+    },
+    {
+      "intent": "DIAGNOSTICS",
+      "text": "system check"
+    },
+    {
+      "intent": "MEDIA_PLAY",
+      "text": "pause"
+    },
+    {
+      "intent": "MEDIA_PLAY",
+      "text": "resume the music"
+    },
+    {
+      "intent": "MEDIA_NEXT",
+      "text": "next song"
+    },
+    {
+      "intent": "MEDIA_NEXT",
+      "text": "skip"
+    },
+    {
+      "intent": "MEDIA_PREV",
+      "text": "previous song"
+    },
+    {
+      "intent": "MEDIA_PREV",
+      "text": "go back a track"
+    },
+    {
+      "intent": "MEDIA_STOP",
+      "text": "stop the music"
+    },
+    {
+      "intent": "MEDIA_STOP",
+      "text": "stop playback"
+    },
+    {
+      "intent": "PANIC_ON",
+      "text": "panic"
+    },
+    {
+      "intent": "PANIC_ON",
+      "text": "stop everything"
+    },
+    {
+      "intent": "PANIC_OFF",
+      "text": "resume"
+    },
+    {
+      "intent": "PANIC_OFF",
+      "text": "all clear"
+    },
+    {
+      "intent": "UNDO",
+      "text": "undo"
+    },
+    {
+      "intent": "UNDO",
+      "text": "undo that"
+    },
+    {
+      "intent": "BACKUP",
+      "text": "back up my data"
+    },
+    {
+      "intent": "BACKUP",
+      "text": "export all my data"
+    },
+    {
+      "intent": "REOPEN_RECENT_APP",
+      "text": "open the recently closed app"
+    },
+    {
+      "intent": "REOPEN_RECENT_APP",
+      "text": "reopen the last app"
+    },
+    {
+      "intent": "RECENT_CLOSED_APP_STATUS",
+      "text": "which app did i just close"
+    },
+    {
+      "intent": "RECENT_CLOSED_APP_STATUS",
+      "text": "what was the last app i closed"
+    },
+    {
+      "intent": "READ_CLIPBOARD",
+      "text": "what's in my clipboard"
+    },
+    {
+      "intent": "READ_CLIPBOARD",
+      "text": "clipboard"
+    },
+    {
+      "intent": "WRITE_CLIPBOARD",
+      "text": "copy hello world to the clipboard"
+    },
+    {
+      "intent": "WRITE_CLIPBOARD",
+      "text": "put my email to the clipboard"
+    },
+    {
+      "intent": "CLIP_HISTORY",
+      "text": "clipboard history"
+    },
+    {
+      "intent": "CLIP_HISTORY",
+      "text": "what did i copy earlier"
+    },
+    {
+      "intent": "CLIP_TOOL",
+      "text": "format the json in my clipboard"
+    },
+    {
+      "intent": "CLIP_TOOL",
+      "text": "make my clipboard uppercase"
+    },
+    {
+      "intent": "CLIP_TRANSFORM",
+      "text": "convert the copied code to python"
+    },
+    {
+      "intent": "CLIP_TRANSFORM",
+      "text": "add comments to the code in my clipboard"
+    },
+    {
+      "intent": "EXPLAIN_CLIPBOARD",
+      "text": "explain the code in my clipboard"
+    },
+    {
+      "intent": "EXPLAIN_CLIPBOARD",
+      "text": "debug what i copied"
+    },
+    {
+      "intent": "CLIPBOARD_IMAGE_READ",
+      "text": "read the text from the image in my clipboard"
+    },
+    {
+      "intent": "CLIPBOARD_IMAGE_READ",
+      "text": "ocr my clipboard image"
+    },
+    {
+      "intent": "CLIPBOARD_TO_FILE",
+      "text": "save my clipboard to notes.md"
+    },
+    {
+      "intent": "CLIPBOARD_TO_FILE",
+      "text": "paste what i copied into todo.txt"
+    },
+    {
+      "intent": "SUMMARISE_LINK",
+      "text": "summarise the link in my clipboard"
+    },
+    {
+      "intent": "SUMMARISE_LINK",
+      "text": "tldr https://example.com/post"
+    },
+    {
+      "intent": "COPY_CONTENT",
+      "text": "copy that"
+    },
+    {
+      "intent": "COPY_CONTENT",
+      "text": "copy the code"
+    },
+    {
+      "intent": "PASTE_TO_EDITOR",
+      "text": "paste it in vs code"
+    },
+    {
+      "intent": "PASTE_TO_EDITOR",
+      "text": "type it out for me"
+    },
+    {
+      "intent": "WRITE_FILE",
+      "text": "create a file called ideas"
+    },
+    {
+      "intent": "WRITE_FILE",
+      "text": "make a new note"
+    },
+    {
+      "intent": "NOTE_APPEND",
+      "text": "take a note: buy pens"
+    },
+    {
+      "intent": "NOTE_APPEND",
+      "text": "note down call the warden"
+    },
+    {
+      "intent": "READ_FILE",
+      "text": "read my notes"
+    },
+    {
+      "intent": "READ_FILE",
+      "text": "open notes.md"
+    },
+    {
+      "intent": "LIST_FILES",
+      "text": "list my files"
+    },
+    {
+      "intent": "LIST_FILES",
+      "text": "what's in the sandbox"
+    },
+    {
+      "intent": "SEARCH_FILES",
+      "text": "find the file about graphs"
+    },
+    {
+      "intent": "SEARCH_FILES",
+      "text": "search for my notes"
+    },
+    {
+      "intent": "CREATE_FOLDER",
+      "text": "create a folder called dsa"
+    },
+    {
+      "intent": "CREATE_FOLDER",
+      "text": "make a new folder"
+    },
+    {
+      "intent": "COUNT_FOLDERS",
+      "text": "how many folders are on my laptop"
+    },
+    {
+      "intent": "COUNT_FOLDERS",
+      "text": "list number of folders in my laptop"
+    },
+    {
+      "intent": "RECENT_FILES",
+      "text": "what is the latest file in my project"
+    },
+    {
+      "intent": "RECENT_FILES",
+      "text": "which files did i change recently"
+    },
+    {
+      "intent": "TOOL_VERSION",
+      "text": "what version of node am i running"
+    },
+    {
+      "intent": "TOOL_VERSION",
+      "text": "check git version"
+    },
+    {
+      "intent": "LOCK_JARVIS",
+      "text": "lock jarvis"
+    },
+    {
+      "intent": "LOCK_JARVIS",
+      "text": "lock yourself"
+    },
+    {
+      "intent": "RENAME_FILE",
+      "text": "rename notes.md to dbms.md"
+    },
+    {
+      "intent": "RENAME_FILE",
+      "text": "rename that"
+    },
+    {
+      "intent": "COPY_FILE",
+      "text": "copy notes.md to backup"
+    },
+    {
+      "intent": "COPY_FILE",
+      "text": "duplicate a.txt to b.txt"
+    },
+    {
+      "intent": "MOVE_FILE",
+      "text": "move notes.md to archive"
+    },
+    {
+      "intent": "MOVE_FILE",
+      "text": "move report into done"
+    },
+    {
+      "intent": "DELETE_ITEM",
+      "text": "delete the file old.txt"
+    },
+    {
+      "intent": "DELETE_ITEM",
+      "text": "delete old.txt"
+    },
+    {
+      "intent": "DESTRUCTIVE",
+      "text": "delete all my files"
+    },
+    {
+      "intent": "DESTRUCTIVE",
+      "text": "format my drive"
+    },
+    {
+      "intent": "CHECK_EXISTS",
+      "text": "check if notes.md exists"
+    },
+    {
+      "intent": "CHECK_EXISTS",
+      "text": "does dsa exist"
+    },
+    {
+      "intent": "CHECK_EXISTS",
+      "text": "check whether DSS print folder exist in my laptop"
+    },
+    {
+      "intent": "OPEN_FOLDER",
+      "text": "open the projects folder"
+    },
+    {
+      "intent": "OPEN_FOLDER",
+      "text": "open my documents folder"
+    },
+    {
+      "intent": "ASK_FILES",
+      "text": "what does unit2.pdf say about 3NF?"
+    },
+    {
+      "intent": "ASK_FILES",
+      "text": "explain deadlock according to my notes"
+    },
+    {
+      "intent": "SUMMARISE_FILE",
+      "text": "summarise notes.md"
+    },
+    {
+      "intent": "SUMMARISE_FILE",
+      "text": "give me a summary of lecture3.pdf"
+    },
+    {
+      "intent": "SAVE_CODE",
+      "text": "save that code as bfs.py"
+    },
+    {
+      "intent": "SAVE_CODE",
+      "text": "save the program as main.c"
+    },
+    {
+      "intent": "WRITE_AND_SAVE",
+      "text": "write a bubble sort in python and save it as sort.py"
+    },
+    {
+      "intent": "WRITE_AND_SAVE",
+      "text": "write a hello world and save it to hello.c"
+    },
+    {
+      "intent": "ADD_TODO",
+      "text": "add milk to my to-do list"
+    },
+    {
+      "intent": "ADD_TODO",
+      "text": "new task: finish the lab record"
+    },
+    {
+      "intent": "LIST_TODOS",
+      "text": "show my to-do list"
+    },
+    {
+      "intent": "LIST_TODOS",
+      "text": "what are my tasks"
+    },
+    {
+      "intent": "DONE_TODO",
+      "text": "mark 2 as done"
+    },
+    {
+      "intent": "DONE_TODO",
+      "text": "tick 1"
+    },
+    {
+      "intent": "CLEAR_TODOS",
+      "text": "clear completed tasks"
+    },
+    {
+      "intent": "CLEAR_TODOS",
+      "text": "clear my to-do list"
+    },
+    {
+      "intent": "REMIND",
+      "text": "remind me to call mom at 6pm"
+    },
+    {
+      "intent": "REMIND",
+      "text": "set a reminder for 7am to wake up"
+    },
+    {
+      "intent": "LIST_REMINDERS",
+      "text": "what are my reminders"
+    },
+    {
+      "intent": "LIST_REMINDERS",
+      "text": "reminders"
+    },
+    {
+      "intent": "SET_TIMER",
+      "text": "set a timer for 10 minutes"
+    },
+    {
+      "intent": "SET_TIMER",
+      "text": "timer 5 min"
+    },
+    {
+      "intent": "CANCEL_TIMERS",
+      "text": "cancel all timers"
+    },
+    {
+      "intent": "CANCEL_TIMERS",
+      "text": "stop the timer"
+    },
+    {
+      "intent": "FOCUS_START",
+      "text": "start a focus session"
+    },
+    {
+      "intent": "FOCUS_START",
+      "text": "start a 45-minute session"
+    },
+    {
+      "intent": "FOCUS_STOP",
+      "text": "stop the focus session"
+    },
+    {
+      "intent": "FOCUS_STOP",
+      "text": "stop studying"
+    },
+    {
+      "intent": "BLOCK_DISTRACTIONS",
+      "text": "block distractions"
+    },
+    {
+      "intent": "BLOCK_DISTRACTIONS",
+      "text": "close distracting apps"
+    },
+    {
+      "intent": "SUIT_UP",
+      "text": "suit up"
+    },
+    {
+      "intent": "SUIT_UP",
+      "text": "suit up on dbms with music"
+    },
+    {
+      "intent": "ADD_DEADLINE",
+      "text": "add assignment os lab record due friday"
+    },
+    {
+      "intent": "ADD_DEADLINE",
+      "text": "i have a dbms quiz on monday"
+    },
+    {
+      "intent": "LIST_DEADLINES",
+      "text": "what's due this week"
+    },
+    {
+      "intent": "LIST_DEADLINES",
+      "text": "deadlines"
+    },
+    {
+      "intent": "ADD_CLASS",
+      "text": "add class dbms on monday at 10am"
+    },
+    {
+      "intent": "ADD_CLASS",
+      "text": "add class os on tuesday at 11am"
+    },
+    {
+      "intent": "NEXT_CLASS",
+      "text": "next class"
+    },
+    {
+      "intent": "NEXT_CLASS",
+      "text": "when is my next lecture"
+    },
+    {
+      "intent": "LIST_CLASSES",
+      "text": "today's classes"
+    },
+    {
+      "intent": "LIST_CLASSES",
+      "text": "my timetable"
+    },
+    {
+      "intent": "STUDY_PLAN",
+      "text": "plan my GATE prep, exam on 12 Feb, topics: OS, DBMS"
+    },
+    {
+      "intent": "STUDY_PLAN",
+      "text": "create a study plan for my OS exam"
+    },
+    {
+      "intent": "STUDY_TODAY",
+      "text": "what should i study today"
+    },
+    {
+      "intent": "STUDY_TODAY",
+      "text": "which topic should i revise now"
+    },
+    {
+      "intent": "PLAN_DAY",
+      "text": "plan my day"
+    },
+    {
+      "intent": "PLAN_DAY",
+      "text": "make a schedule for this evening"
+    },
+    {
+      "intent": "WEEK_REPORT",
+      "text": "how was my week"
+    },
+    {
+      "intent": "WEEK_REPORT",
+      "text": "weekly summary"
+    },
+    {
+      "intent": "PRODUCTIVITY_REPORT",
+      "text": "how productive was i today"
+    },
+    {
+      "intent": "PRODUCTIVITY_REPORT",
+      "text": "what did i get done"
+    },
+    {
+      "intent": "FLASH_MAKE",
+      "text": "make flashcards from lecture3.pdf"
+    },
+    {
+      "intent": "FLASH_MAKE",
+      "text": "create flashcards on deadlock"
+    },
+    {
+      "intent": "FLASH_REVIEW",
+      "text": "review my flashcards"
+    },
+    {
+      "intent": "FLASH_REVIEW",
+      "text": "quiz me on my os flashcards"
+    },
+    {
+      "intent": "FLASH_LIST",
+      "text": "show my flashcards"
+    },
+    {
+      "intent": "FLASH_LIST",
+      "text": "my decks"
+    },
+    {
+      "intent": "FLASH_DELETE",
+      "text": "delete my os flashcards"
+    },
+    {
+      "intent": "FLASH_DELETE",
+      "text": "remove the deck"
+    },
+    {
+      "intent": "ATTENDANCE_MARK",
+      "text": "mark dbms present"
+    },
+    {
+      "intent": "ATTENDANCE_MARK",
+      "text": "i was absent for os today"
+    },
+    {
+      "intent": "ATTENDANCE_REPORT",
+      "text": "attendance report"
+    },
+    {
+      "intent": "ATTENDANCE_REPORT",
+      "text": "show my attendance"
+    },
+    {
+      "intent": "ATTENDANCE_TARGET",
+      "text": "how many classes to reach 80%?"
+    },
+    {
+      "intent": "ATTENDANCE_TARGET",
+      "text": "how many lectures to get to 85 percent"
+    },
+    {
+      "intent": "BUNK_CHECK",
+      "text": "can i bunk tomorrow?"
+    },
+    {
+      "intent": "BUNK_CHECK",
+      "text": "can i skip dbms"
+    },
+    {
+      "intent": "ADD_MARKS",
+      "text": "add s3: 8.6 gpa, 24 credits"
+    },
+    {
+      "intent": "ADD_MARKS",
+      "text": "i got 8.2 sgpa in sem 4 with 22 credits"
+    },
+    {
+      "intent": "CGPA_REPORT",
+      "text": "what is my cgpa?"
+    },
+    {
+      "intent": "CGPA_REPORT",
+      "text": "cgpa"
+    },
+    {
+      "intent": "GPA_TARGET",
+      "text": "what gpa do i need for an 8.5 cgpa?"
+    },
+    {
+      "intent": "GPA_TARGET",
+      "text": "i need 9 cgpa, what gpa should i get"
+    },
+    {
+      "intent": "CONTESTS",
+      "text": "upcoming contests"
+    },
+    {
+      "intent": "CONTESTS",
+      "text": "when is the next codeforces round"
+    },
+    {
+      "intent": "CONTEST_REMIND",
+      "text": "remind me before the next leetcode contest"
+    },
+    {
+      "intent": "CONTEST_REMIND",
+      "text": "notify me about the codeforces round"
+    },
+    {
+      "intent": "HACKATHONS",
+      "text": "upcoming hackathons"
+    },
+    {
+      "intent": "HACKATHONS",
+      "text": "hackathons in bengaluru"
+    },
+    {
+      "intent": "WEB_SEARCH",
+      "text": "google best laptops"
+    },
+    {
+      "intent": "WEB_SEARCH",
+      "text": "search for dsa roadmap"
+    },
+    {
+      "intent": "SITE_SEARCH",
+      "text": "search gfg for heap sort"
+    },
+    {
+      "intent": "SITE_SEARCH",
+      "text": "search github for jarvis"
+    },
+    {
+      "intent": "OPEN_URL",
+      "text": "open amazon.com"
+    },
+    {
+      "intent": "OPEN_URL",
+      "text": "go to github.com"
+    },
+    {
+      "intent": "YOUTUBE",
+      "text": "play lofi on youtube"
+    },
+    {
+      "intent": "YOUTUBE",
+      "text": "search believer on youtube"
+    },
+    {
+      "intent": "YOUTUBE_PLAY",
+      "text": "play believer"
+    },
+    {
+      "intent": "YOUTUBE_PLAY",
+      "text": "put on some arijit songs"
+    },
+    {
+      "intent": "RESEARCH",
+      "text": "search the web for rust vs go"
+    },
+    {
+      "intent": "RESEARCH",
+      "text": "research quantum computing"
+    },
+    {
+      "intent": "WEATHER",
+      "text": "weather in bengaluru"
+    },
+    {
+      "intent": "WEATHER",
+      "text": "will it rain tomorrow"
+    },
+    {
+      "intent": "DIRECTIONS",
+      "text": "directions to majestic"
+    },
+    {
+      "intent": "DIRECTIONS",
+      "text": "how do i get to the airport"
+    },
+    {
+      "intent": "DIRECTIONS_OPEN",
+      "text": "open directions to majestic in maps"
+    },
+    {
+      "intent": "DIRECTIONS_OPEN",
+      "text": "show directions on maps"
+    },
+    {
+      "intent": "DISTANCE",
+      "text": "distance from hyderabad to bangalore"
+    },
+    {
+      "intent": "DISTANCE",
+      "text": "how far is mysore from bangalore"
+    },
+    {
+      "intent": "RUN_FILE",
+      "text": "run bfs.py"
+    },
+    {
+      "intent": "RUN_FILE",
+      "text": "run it"
+    },
+    {
+      "intent": "OPEN_IN_EDITOR",
+      "text": "open main.py in vs code"
+    },
+    {
+      "intent": "OPEN_IN_EDITOR",
+      "text": "edit notes.md"
+    },
+    {
+      "intent": "OPEN_IN_EDITOR",
+      "text": "open vs code and the directory should be dsa sprint folder"
+    },
+    {
+      "intent": "OPEN_IN_EDITOR",
+      "text": "open vs code in dsa sprint folder"
+    },
+    {
+      "intent": "OPEN_IN_EDITOR",
+      "text": "open vs code with dsa sprint"
+    },
+    {
+      "intent": "OPEN_IN_EDITOR",
+      "text": "open vs code at the dsa_sprint project"
+    },
+    {
+      "intent": "CODE_ASK",
+      "text": "tell copilot to add tests"
+    },
+    {
+      "intent": "CODE_ASK",
+      "text": "ask claude code to fix the login bug"
+    },
+    {
+      "intent": "LOCATE_PROJECT",
+      "text": "locate my agriloop project"
+    },
+    {
+      "intent": "LOCATE_PROJECT",
+      "text": "where is the dsa folder"
+    },
+    {
+      "intent": "START_PROCESS",
+      "text": "start the agriloop backend"
+    },
+    {
+      "intent": "START_PROCESS",
+      "text": "start agriloop's frontend"
+    },
+    {
+      "intent": "STOP_PROCESS",
+      "text": "stop the agriloop backend"
+    },
+    {
+      "intent": "STOP_PROCESS",
+      "text": "stop the agriloop server"
+    },
+    {
+      "intent": "CHECK_PORT",
+      "text": "check port 3000"
+    },
+    {
+      "intent": "CHECK_PORT",
+      "text": "is port 5173 free"
+    },
+    {
+      "intent": "WORKFLOW",
+      "text": "coding mode"
+    },
+    {
+      "intent": "WORKFLOW",
+      "text": "let's start coding"
+    },
+    {
+      "intent": "GIT_STATUS",
+      "text": "git status"
+    },
+    {
+      "intent": "GIT_STATUS",
+      "text": "any uncommitted changes"
+    },
+    {
+      "intent": "GIT_LOG",
+      "text": "git log"
+    },
+    {
+      "intent": "GIT_LOG",
+      "text": "recent commits"
+    },
+    {
+      "intent": "GIT_LOG",
+      "text": "check the latest git commit in my project"
+    },
+    {
+      "intent": "GIT_LOG",
+      "text": "show the last git commit"
+    },
+    {
+      "intent": "GIT_DIFF",
+      "text": "git diff"
+    },
+    {
+      "intent": "GIT_DIFF",
+      "text": "what changed"
+    },
+    {
+      "intent": "GIT_COMMIT",
+      "text": "git commit"
+    },
+    {
+      "intent": "GIT_COMMIT",
+      "text": "commit my changes"
+    },
+    {
+      "intent": "GIT_COMMIT",
+      "text": "git commit with message fix the last commit bug"
+    },
+    {
+      "intent": "GIT_COMMIT",
+      "text": "git commit -m latest commits fix"
+    },
+    {
+      "intent": "GIT_CLONE",
+      "text": "clone https://github.com/user/repo"
+    },
+    {
+      "intent": "GIT_CLONE",
+      "text": "git clone the github repo"
+    },
+    {
+      "intent": "SNIPPET_SAVE",
+      "text": "save that as snippet dfs"
+    },
+    {
+      "intent": "SNIPPET_SAVE",
+      "text": "save this code as a snippet"
+    },
+    {
+      "intent": "SNIPPET_LIST",
+      "text": "show my snippets"
+    },
+    {
+      "intent": "SNIPPET_LIST",
+      "text": "snippets"
+    },
+    {
+      "intent": "SNIPPET_COPY",
+      "text": "copy snippet dfs"
+    },
+    {
+      "intent": "SNIPPET_COPY",
+      "text": "give me the snippet"
+    },
+    {
+      "intent": "SNIPPET_DELETE",
+      "text": "delete snippet dfs"
+    },
+    {
+      "intent": "SNIPPET_DELETE",
+      "text": "remove the snippet"
+    },
+    {
+      "intent": "BASE_CONVERT",
+      "text": "255 to binary"
+    },
+    {
+      "intent": "BASE_CONVERT",
+      "text": "0xff to decimal"
+    },
+    {
+      "intent": "DATA_SIZE",
+      "text": "5 gb to mb"
+    },
+    {
+      "intent": "DATA_SIZE",
+      "text": "1024 kb in mb"
+    },
+    {
+      "intent": "UNIT_CONVERT",
+      "text": "100 f to c"
+    },
+    {
+      "intent": "UNIT_CONVERT",
+      "text": "5 km in miles"
+    },
+    {
+      "intent": "ASCII",
+      "text": "ascii of A"
+    },
+    {
+      "intent": "ASCII",
+      "text": "char for 65"
+    },
+    {
+      "intent": "BITWISE",
+      "text": "5 xor 3"
+    },
+    {
+      "intent": "BITWISE",
+      "text": "12 & 10"
+    },
+    {
+      "intent": "CALCULATE",
+      "text": "what is 25 times 4"
+    },
+    {
+      "intent": "CALCULATE",
+      "text": "2^10"
+    },
+    {
+      "intent": "ROUTINE_CREATE",
+      "text": "create a routine called exam prep: open vs code, start a focus session"
+    },
+    {
+      "intent": "ROUTINE_CREATE",
+      "text": "make a routine gym: mute, lock the screen"
+    },
+    {
+      "intent": "ROUTINE_LIST",
+      "text": "list my routines"
+    },
+    {
+      "intent": "ROUTINE_LIST",
+      "text": "routines"
+    },
+    {
+      "intent": "ROUTINE_DELETE",
+      "text": "delete the gym routine"
+    },
+    {
+      "intent": "ROUTINE_DELETE",
+      "text": "remove routine called exam prep"
+    },
+    {
+      "intent": "ROUTINE_RUN",
+      "text": "run study mode"
+    },
+    {
+      "intent": "ROUTINE_RUN",
+      "text": "start my morning routine"
+    },
+    {
+      "intent": "ROUTINE_SCHEDULE",
+      "text": "run my morning routine every day at 7am"
+    },
+    {
+      "intent": "ROUTINE_SCHEDULE",
+      "text": "start study mode on weekdays at 6pm"
+    },
+    {
+      "intent": "TRIGGER_CREATE",
+      "text": "when i plug in my charger, start study mode"
+    },
+    {
+      "intent": "TRIGGER_CREATE",
+      "text": "when the battery drops below 20%, run leaving"
+    },
+    {
+      "intent": "TRIGGER_LIST",
+      "text": "list my triggers"
+    },
+    {
+      "intent": "TRIGGER_LIST",
+      "text": "triggers"
+    },
+    {
+      "intent": "TRIGGER_DELETE",
+      "text": "delete trigger 2"
+    },
+    {
+      "intent": "TRIGGER_DELETE",
+      "text": "remove all triggers"
+    },
+    {
+      "intent": "CONTEXT_REOPEN",
+      "text": "open it again"
+    },
+    {
+      "intent": "CONTEXT_REOPEN",
+      "text": "reopen that"
+    }
+  ]
+}

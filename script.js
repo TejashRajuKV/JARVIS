@@ -50,7 +50,7 @@ const store = (() => {
   let timer = null;
   // What this tab last knew to be on the server for the lists that several tabs edit (their ids), so the server can tell "I deleted it" from "another tab added it"
   // when this tab saves a whole list (statemerge.js). Updated when the page loads, when another tab's change is taken, and when a save is acknowledged.
-  const MERGE_KEYS = /^jarvis\.(todos|deadlines|classes|studyPlans|expenses|habits|memory|marks|attendance)$/;
+  const MERGE_KEYS = /^jarvis\.(todos|deadlines|classes|studyPlans|expenses|habits|memory|marks|attendance|actionReceipts|workspaces|activityLog)$/;
   const idsOf = s => { try { const v = JSON.parse(s); if (Array.isArray(v)) return v.every(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null) ? v.map(x => x.id) : null; return v && typeof v === 'object' ? Object.keys(v) : null; } catch (e) { return null; } };
   const synced = {}, sentSeq = {};
   for (const k of Object.keys(cache)) if (MERGE_KEYS.test(k)) { const ids = idsOf(cache[k]); if (ids) synced[k] = ids; }
@@ -60,7 +60,9 @@ const store = (() => {
     const keys = Object.keys(pending);
     if (!keys.length) return;
     const sent = {}; keys.forEach(k => { sent[k] = pending[k]; });
-    const base = {}; keys.forEach(k => { if (MERGE_KEYS.test(k) && pending[k] !== null && synced[k]) base[k] = synced[k]; });
+    const base = {}; keys.forEach(k => {
+      if (MERGE_KEYS.test(k) && pending[k] !== null && (synced[k] || ['jarvis.workspaces', 'jarvis.activityLog'].includes(k))) base[k] = synced[k] || [];
+    });
     // From the moment this save leaves, what it carries counts as known to the server: a later save (sent before this one is answered) must not mistake this tab's
     // own items for another tab's additions, or treat what it deletes next as someone else's. If the save fails, the old knowledge is put back.
     const before = {}, seq = {};
@@ -130,6 +132,30 @@ Persona.setAddressSource(() => {
   return settings.persona === 'friday' && a === 'sir' ? 'boss' : a;
 });
 const saveSettings = () => store.set('jarvis.settings', settings);
+Object.assign(settings, {
+  emotionMode: settings.emotionMode === true,
+  emotionTone: settings.emotionTone || 'auto',
+  emotionPace: settings.emotionPace || 'steady',
+  emotionLanguage: settings.emotionLanguage || 'auto',
+});
+const revisionTask = typeof createRevisionTask === 'function' ? createRevisionTask({
+  load: () => { try { return JSON.parse(sessionStorage.getItem('jarvis.revisionTask')); } catch { return null; } },
+  save: value => { if (value) sessionStorage.setItem('jarvis.revisionTask', JSON.stringify(value)); else sessionStorage.removeItem('jarvis.revisionTask'); },
+  call: callTool, uuid: () => crypto.randomUUID(), when: value => NLU.parseWhen(value),
+  progress: step => {
+    setState('EXECUTING', step);
+    $('#revisionTakeover').hidden = false;
+  }
+}) : null;
+const fmRadio = FMRadio.create({
+  settings,
+  save: saveSettings,
+  open: async url => !(await callTool('/tool/openUrl', { url })).error,
+  play: (station, official) => window.MediaCenter?.radio(station, official),
+});
+const renderRadio = FMRadio.mount(document, fmRadio);
+const savedWorkspaces = DailyFeatures.createWorkspaces({ store, id: rid, open: callTool });
+const focusAudio = FocusAudio.create();
 // The attendance percentage your college asks for (75 unless you changed it: "my college needs 80% attendance" or Settings).
 const attMin = () => Math.min(95, Math.max(40, Math.round(+settings.attendanceMin) || 75));
 // Durable personal memory is deliberately bounded and normalized at the storage boundary.
@@ -238,6 +264,7 @@ function undoRemoved(label, getList, setList, save, removed) {
 const removedFrom = (list, keep) => list.map((x, i) => [i, x]).filter(([, x]) => !keep(x));
 async function runUndo(say = true) {
   const r = await Undo.undo();
+  if (r && !r.error && r.learningTurn && typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.feedbackId('undo',r.learningTurn);
   const text = !r ? 'There’s nothing I can undo right now. (I can undo deletes, file moves and renames, a cleared chat, volume, brightness and dark mode for 30 minutes; shutdowns, sent messages and commits can’t be undone.)'
     : r.error ? 'I couldn’t undo **' + r.label + '**: ' + r.error + '.' : '↶ Undone: ' + (r.msg || r.label);
   if (say) jarvisSay({ text, intent: 'UNDO', tool: 'undo' });
@@ -250,6 +277,7 @@ async function runUndoTask(id, say = true) {
   // older plan by surprise; name it ("undo AGT-…") to go further back.
   const target = id || (Agent.lastRuns(1)[0] || {}).id;
   const r = target ? await Undo.undoRun(target) : null;
+  if (r && typeof AdaptiveNLU !== 'undefined') for (const turn of r.learningTurns || []) AdaptiveNLU.feedbackId('undo', turn);
   let text;
   if (!r) text = target
     ? 'There’s no whole plan I can undo right now: `' + target + '` has nothing left to reverse (already undone, more than 30 minutes ago, or it had no reversible steps). For an older plan, name it: “undo AGT-…”; plain “undo” takes back one single action.'
@@ -289,6 +317,7 @@ function memClearAll() {
 
 // Conversation context for follow-ups ("close it", "what about RAM").
 const ctx = { lastApp: null, lastIntent: null, lastFile: null, pending: null, recentlyClosedApp: store.get('jarvis.recentlyClosedApp', null) };
+if (typeof Understanding !== 'undefined') Understanding.persistPending(ctx, store);
 // What the conversation is about right now: the folder / file JARVIS last showed, found or made, and the numbered
 // results of the last list or search — so "create a folder there", "open it" and "open the second one" mean something.
 ctx.focus = { folder: null, file: null, created: null, results: [] };
@@ -314,14 +343,14 @@ const saveFocusCtx = (immediate = false) => {
       && Number.isFinite(a.t) && now >= a.t && now - a.t < FOCUS_MS) {
       ctx.focus.lastAction = { intent: a.intent.slice(0, 80), summary: a.summary.slice(0, 160), t: a.t };
     }
-    if (Array.isArray(f.results) && Number.isFinite(f.resultsT) && now >= f.resultsT && now - f.resultsT < FOCUS_MS) { ctx.focus.results = f.results.slice(0, 30); ctx.focus.resultsT = f.resultsT; }
+    if (Array.isArray(f.results) && Number.isFinite(f.resultsT) && now >= f.resultsT && now - f.resultsT < FOCUS_MS) { ctx.focus.results = f.results.slice(0, 30); ctx.focus.resultsT = f.resultsT; ctx.focus.filesOnly = f.filesOnly === true; }
   } catch (e) { /* start fresh */ }
 })();
 const CONFIRM_MIN = 0.6;   // medium-confidence band for spoken commands: [CONFIRM_MIN, 0.85) → "did you mean …?"
 // (a drive root keeps its slash: "D:\" — "D:" alone would mean the current folder on D)
 function setFocus(kind, p) { if (p) { ctx.focus[kind] = { path: /^[a-z]:[\\/]*$/i.test(String(p)) ? String(p)[0].toUpperCase() + ':\\' : String(p).replace(/[\\/]+$/, '') || String(p), t: Date.now() }; saveFocusCtx(); } }
 function focusOf(kind) { const f = ctx.focus[kind]; return f && Date.now() - f.t < FOCUS_MS ? f : null; }
-function setResults(paths) { ctx.focus.results = (paths || []).filter(Boolean).slice(0, 30); ctx.focus.resultsT = Date.now(); saveFocusCtx(); }
+function setResults(paths, filesOnly = false) { ctx.focus.filesOnly = filesOnly; ctx.focus.results = (paths || []).filter(Boolean).slice(0, 30); ctx.focus.resultsT = Date.now(); saveFocusCtx(); }
 const joinPath = (dir, name) => /[\\/]$/.test(dir) ? dir + name : dir + (/\\/.test(dir) || /^[a-z]:/i.test(dir) ? '\\' : '/') + name;
 // The newest thing in focus ("open it"): a folder or file shown, found or created in the last 15 minutes.
 function focusNewest() {
@@ -368,19 +397,20 @@ function openFocusTarget(text) {
     const f = focusOf('file');
     if (f && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(f.path)) return { path: f.path, file: true, preview: /(?:^|[\\/])Watch[\\/]watch-\d{8}-\d{6}(?:-\d+)?\.jpg$/i.test(f.path) };
   }
-  let idx = null, m = t.match(/^(?:open|show|launch)(?: up)?\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)(?:\s+(?:one|result|folder|file|match|item))?$/);
+  let idx = null, m = t.match(/^(?:open|use|show|launch)(?: up)?\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)(?:\s+(?:one|result|folder|file|match|item))?$/);
   if (m) idx = ORDINAL[m[1]];
   else if ((m = t.match(/^(?:open|show)\s+(?:number|no\.?|#|item|result)\s*(\d{1,2})$/))) idx = +m[1];
   if (idx !== null) {
     const R = ctx.focus.results || [];
-    if (!R.length || Date.now() - (ctx.focus.resultsT || 0) > FOCUS_MS) return null;
+    if (!R.length || Date.now() - (ctx.focus.resultsT || 0) > FOCUS_MS)
+      return { text: 'Which list do you mean? Ask me to find the files again so I can open the right one.' };
     const p = idx === -1 ? R[R.length - 1] : R[idx - 1];
-    return p ? { path: p } : { text: 'There ' + (R.length === 1 ? 'is only 1 item' : 'are only ' + R.length + ' items') + ' in that list, ' + Persona.sir() + '.' };
+    return p ? { path: p, file: ctx.focus.filesOnly === true } : { text: 'There ' + (R.length === 1 ? 'is only 1 item' : 'are only ' + R.length + ' items') + ' in that list, ' + Persona.sir() + '.' };
   }
   if (/^(?:open|show)(?: up)?\s+(?:it|that|this|it up|that folder|this folder|the folder|that file|the file|the new folder|the one you (?:just )?(?:made|created))$/.test(t)) {
     const f = focusNewest();
     if (!f || (ctx.lastAppT && ctx.lastAppT > f.t)) return null;   // "open it" right after an app is about the app
-    return { path: f.path };
+    return { path: f.path, file: f.kind === 'file' };
   }
   return null;
 }
@@ -400,8 +430,8 @@ async function openFocusPath(p, preferFile = false) {
       setFocus('file', p);
       return { text: 'Here is the saved room-watch image. I verified that it loaded:', speak: 'Here is the saved image.', extraNode: img, tool: 'roomSnapshotPreview', op: { kind: 'image_preview', name } };
     }
-    const f = await callTool('/tool/openFile', { name: p });
-    if (!f.error) { setFocus('file', f.path || p); return { text: 'Opening **' + (f.path || p) + '**.', speak: 'Opening it.', tool: 'openFile' }; }
+    const f = await callTool('/tool/openFile', { name: p, exactKind: 'file' });
+    if (!f.error) { ctx.lastFile = f.path || p; setFocus('file', ctx.lastFile); return { text: 'Opening **' + (f.path || p) + '**.', speak: 'Opening it.', tool: 'openFile', op: { kind: 'file', name: ctx.lastFile } }; }
     return { text: 'I couldn’t open `' + p + '`: ' + f.error + '.' };
   }
   const r = await callTool('/tool/openFolder', { name: p });
@@ -565,6 +595,9 @@ const stateMeta = {
 };
 function setState(s, msg) {
   state = s; const m = stateMeta[s] || stateMeta.IDLE;
+  const duckAudio = s === 'SPEAKING' || (s === 'LISTENING' && !String(msg).startsWith('Say "'));
+  focusAudio.duck(duckAudio);
+  window.MediaCenter?.duck(duckAudio);
   document.body.dataset.state = { IDLE: 'idle', LISTENING: 'listen', PROCESSING: 'proc', EXECUTING: 'exec', SPEAKING: 'speak', ERROR: 'err', BOOT: 'boot' }[s];
   stateChip.textContent = m[0];
   stateMsg.textContent = msg !== undefined ? msg : m[1];
@@ -598,12 +631,38 @@ const llmReady = () => settings.llm && llm.online && !!llm.model;
 
 // A server that was online and misses one check is asked again with more time before the page calls it offline:
 // on a laptop busy running the local AI, one slow answer is not an outage (and the offline screen interrupts you).
+const marksBtn = $('#marksBtn');
+function openMarks(profileId) {
+  const url = profileId ? '/marks.html?profile=' + encodeURIComponent(profileId) : '/marks.html';
+  window.open(url, '_blank', 'noopener');
+}
+marksBtn?.addEventListener('click', () => openMarks());
+
+async function marksChatCommand(text) {
+  const profile = /^(?:enable|activate|open|use|switch to|turn on) (?:the )?mark[ -]?(\d+)(?: profile)?$/.exec(text);
+  if (!profile && !/^(?:open|show) (?:the )?marks?(?: workspace| controls)?$/.test(text)) return null;
+
+  const catalog = await getJSON('/marks/profiles');
+  if (catalog?.error || typeof catalog?.enabled !== 'boolean') return { text: 'I couldn’t check whether the Marks workspace is available.' };
+  if (!catalog.enabled) return { text: 'The Marks workspace is disabled in this JARVIS session.' };
+
+  const target = profile && catalog.profiles.find(item => item.id === 'mark-' + profile[1] && item.available);
+  if (profile && !target) return { text: 'Mark ' + profile[1] + ' is unavailable. Open Marks to see the available profiles.',
+    actions: [{ label: 'Open Marks', fn: () => openMarks() }] };
+
+  const label = target?.name || 'Marks';
+  const open = () => openMarks(target?.id);
+  open();
+  return { text: label + ' opens in the separate Marks workspace. If a new tab didn’t open, use the button below.',
+    actions: [{ label: 'Open ' + label, fn: open }] };
+}
 async function checkBackend(patient = backend.online) {
   try {
     let r;
     try { r = await fetch(API + '/health', { signal: AbortSignal.timeout(2500) }); }
     catch (e) { if (!patient) throw e; await new Promise(res => setTimeout(res, 1000)); r = await fetch(API + '/health', { signal: AbortSignal.timeout(8000) }); }
     const d = await r.json();
+    if (marksBtn) marksBtn.hidden = d.marksEnabled !== true;
     // A different pid means the server really restarted (the page reloads for that); the same pid was just slow.
     backend.restarted = !!(backend.pid && d.pid && d.pid !== backend.pid);
     if (d.pid) backend.pid = d.pid;
@@ -613,6 +672,7 @@ async function checkBackend(patient = backend.online) {
     $('#sandboxPath').textContent = 'SANDBOX ' + backend.sandbox;
     $('#sandboxNote').textContent = backend.sandbox;
   } catch (e) {
+    if (marksBtn) marksBtn.hidden = true;
     backend.online = false;
     setEngine('core', 'down', 'offline — press START JARVIS');
     setPill('pillCore', 'bad', 'Backend offline — press START JARVIS above (or the desktop icon)');
@@ -743,21 +803,25 @@ function awaitAnswer(show, ms = 600000) {
     const fin = ok => {
       clearTimeout(timer); if (pendingApproval === fin) pendingApproval = null; resolve(!!ok);
       // input that waited behind the card: the paused turn drains it when it ends; if no turn is running (the card came from a button, not a turn), start it now
-      setTimeout(() => { if (!busy && !pendingApproval && inputQueue.length) { const [t, s2] = inputQueue.shift(); handleUser(t, s2); } }, 150);
+      setTimeout(() => { if (!busy && !pendingApproval && inputQueue.length) handleUser(...inputQueue.shift()); }, 150);
     };
     pendingApproval = fin;
     timer = setTimeout(() => { if (pendingApproval === fin) { toast('No answer for ' + Math.round(ms / 60000) + ' minutes — taking that as “no”', true); fin(false); } }, ms);
     show(fin);
   });
 }
-function askApproval(action, paths) {
+function askApproval(action, paths, kind) {
   if (approvalsBlocked > 0) return Promise.resolve(false);
   const wasBusy = typeof busy !== 'undefined' ? busy : false;
   if (typeof busy !== 'undefined') { busy = false; }
   if (typeof idleState === 'function') idleState();
   return awaitAnswer(done => {
     const list = paths.map(p => '`' + p + '`').join(' and ');
-    jarvisSay({ text: '⚠ JARVIS wants to **' + (APPROVAL_VERB[action] || action) + '** ' + list + '.\nThat is outside `~/jarvis`, so I need your permission. _(You can also just say **yes**.)_', intent: 'APPROVAL', noPersona: true, noTTS: true,
+    const reason = kind === 'desktop' ? 'This acts on the selected application window. Review the window, control, and any text before approving.'
+      : kind === 'browser' ? 'Review what JARVIS will do in the browser before approving.'
+      : kind === 'homeAssistant' ? 'This changes a Home Assistant device, so I need your permission.' : 'That is outside `~/jarvis`, so I need your permission.';
+    jarvisSay({ text: '⚠ JARVIS wants to **' + (APPROVAL_VERB[action] || action) + '** ' + list + '.\n' + reason + ' _(You can also just say **yes**.)_', intent: 'APPROVAL', noPersona: true, noTTS: true,
+      instant: ['desktop','mcp','account','vault','browser','execution'].includes(kind), correctionCommand: turnTrace?.said, isPending: () => pendingApproval === done,
       confirm: { yes: 'ALLOW', no: 'CANCEL', onConfirm: () => done(true), onCancel: () => done(false) } });
   }).then(ok => { if (typeof busy !== 'undefined') busy = wasBusy; return ok; });
 }
@@ -771,9 +835,14 @@ function pickPlace(r, what, redo) {
 async function callTool(endpoint, data, helloToken) {
   const j = await callToolRaw(endpoint, data, helloToken);
   if (j && j.needsApproval && !(data && data.approved)) {
-    if (!(await askApproval(j.action, j.paths || []))) return { error: approvalsBlocked > 0 ? 'That changes files outside ~/jarvis — do it at the laptop, where I can ask you first' : 'Cancelled — nothing was changed', cancelled: true };
-    return callToolRaw(endpoint, Object.assign({}, data, { approved: true, approvalToken: j.approvalToken }), helloToken);
+    if (!(await askApproval(j.action, j.paths || [], j.approvalKind))) return { error: approvalsBlocked > 0 && j.approvalKind === 'homeAssistant' ? 'Approve Home Assistant actions on the laptop' : approvalsBlocked > 0 ? 'That changes files outside ~/jarvis — do it at the laptop, where I can ask you first' : 'Cancelled — nothing was changed', cancelled: true };
+    const approvedData=Object.assign({}, data, { approved: true, approvalToken: j.approvalToken });
+    let approved = await callToolRaw(endpoint, approvedData, helloToken);
+    if(approved.needHello&&/^act[a-f0-9]{17}$/.test(approved.purpose)&&approvalsBlocked===0){const token=await Hello.approve(approved.purpose);if(!token)return {cancelled:true,error:'Windows Hello approval was not completed.'};approved=await callToolRaw(endpoint,approvedData,token);}
+    if (busy && turnTrace?.said) savedWorkspaces.record(endpoint, data, approved);
+    return approved;
   }
+  if (busy && turnTrace?.said) savedWorkspaces.record(endpoint, data, j);
   return j;
 }
 // How long a call may take before the page stops waiting. Without a limit, one stuck request (a hung PowerShell, a dead provider) keeps JARVIS "busy" forever.
@@ -905,7 +974,7 @@ setInterval(() => {
 }, 1000);
 
 /* ============ canvas: background + wave + orb ============ */
-let themeRGB = '63,217,255', themeHiRGB = '157,241,255'; // follow the HUD theme (see applyTheme)
+let themeRGB = '52,87,122', themeHiRGB = '38,62,91'; // follow the HUD theme (see applyTheme)
 const bctx = bgCanvas.getContext('2d'), wctx = waveCanvas.getContext('2d');
 const DPR = Math.min(window.devicePixelRatio || 1, 2);
 function fit(c, cx) { const r = c.getBoundingClientRect(); c.width = Math.max(2, r.width * DPR); c.height = Math.max(2, r.height * DPR); cx.setTransform(DPR, 0, 0, DPR, 0, 0); }
@@ -1021,26 +1090,33 @@ function spokenVersion(t) {
   return s;
 }
 // Telugu / Kannada replies are spoken with Microsoft's neural voices (via the server), so they work in any browser.
-let ttsAudio = null;
+let ttsAudio = null, emotionPlayback = null;
+let emotionModeVersion = 0;
 function stopSpeaking() {
+  emotionPlayback?.abort();
   if (typeof speechQueue !== 'undefined') speechQueue.clear();   // sentences still waiting (speak-while-writing) go too
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (ttsAudio) { try { ttsAudio.pause(); } catch (e) {} ttsAudio = null; }
 }
 // The neural voice in two steps, so speak-while-writing can fetch the next sentence while the current one plays.
-async function neuralClip(clean, l, rate) {
+async function neuralClip(clean, l, rate, signal) {
   const r = await fetch(API + '/tts', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    signal,
     body: JSON.stringify({ text: clean, lang: l, gender: settings.persona === 'friday' ? 'female' : 'male', rate: rate == null ? settings.rate : rate }) });
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'voice error');
   return URL.createObjectURL(await r.blob());
 }
-function playClip(url) {                 // does NOT call stopSpeaking(): the queue owns the order
-  return new Promise(res => {
+function playClip(url, rejectOnError = false) { // The queue owns playback order.
+  return new Promise((res, reject) => {
     const a = new Audio(url); ttsAudio = a;
     const pulse = setInterval(() => { speechPulse = .6 + Math.random() * .4; }, 160);
-    const done = () => { clearInterval(pulse); URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null; res(); };
-    a.onended = done; a.onerror = done; a.onpause = done;
-    a.play().catch(done);
+    const finish = error => {
+      clearInterval(pulse); URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null;
+      if (error && rejectOnError) reject(error); else res();
+    };
+    a.onended = a.onpause = () => finish();
+    a.onerror = () => finish(new Error('Audio could not be played.'));
+    a.play().catch(finish);
   });
 }
 async function speakNeural(clean, l, rate) {
@@ -1048,14 +1124,22 @@ async function speakNeural(clean, l, rate) {
   stopSpeaking();
   return playClip(url);
 }
-function speak(text) {
+function speak(text, context = {}) {
+  if (!settings.tts) return Promise.resolve();
+  const clean = spokenVersion(text);
+  if (!clean) return Promise.resolve();
+  const signal = context.signal || responseEmotionSignal;
+  const calm = settings.emotionalIntelligence !== false && signal && ['frustrated', 'sad', 'anxious', 'stressed', 'confused'].includes(signal.mood);
+  const rate = clamp((parseFloat(settings.rate) || 1) * (calm ? (signal.mood === 'confused' ? 0.94 : 0.90) : 1), .5, 2);
+  if (settings.emotionMode && !context.standardVoice) {
+    speechQueue.add(clean, { emotion: EmotionVoice.delivery(clean, settings, { ...context, signal }), rate });
+    return speechQueue.idle();
+  }
+  return speakStandard(clean, rate).then(() => { engine('tts', false); stateMsg.classList.remove('caption'); });
+}
+function speakStandard(clean, effectiveRate, queuedSignal) {
   return new Promise(res => {
-    const signal = responseEmotionSignal;
-    const calm = settings.emotionalIntelligence !== false && signal && ['frustrated', 'sad', 'anxious', 'stressed', 'confused'].includes(signal.mood);
-    const effectiveRate = clamp((parseFloat(settings.rate) || 1) * (calm ? (signal.mood === 'confused' ? 0.94 : 0.90) : 1), .5, 2);
-    if (!settings.tts) return res();
-    const clean = spokenVersion(text);
-    if (!clean) return res();
+    if (queuedSignal?.aborted) return res();
     const lang = Lang.detect(clean);
     // FRIDAY's English also uses the neural voice (en-IN Neerja) unless a specific browser voice was picked.
     const fridayNeural = lang === 'en' && settings.persona === 'friday' && !settings.voice;
@@ -1064,11 +1148,17 @@ function speak(text) {
       lastSpoken = { text: clean, at: Date.now() };
       stateMsg.textContent = first; stateMsg.classList.add('caption'); markLang(stateMsg, first);
       engine('tts', true);
-      speakNeural(clean, lang, effectiveRate).then(res, e => { log('warn', 'neural voice unavailable: ' + e.message); speakBrowser(clean, res, effectiveRate); });
+      const clip = queuedSignal
+        ? neuralClip(clean, lang, effectiveRate, queuedSignal).then(url => queuedSignal.aborted ? URL.revokeObjectURL(url) : playClip(url))
+        : speakNeural(clean, lang, effectiveRate);
+      clip.then(res, e => {
+        if (queuedSignal?.aborted) return res();
+        log('warn', 'neural voice unavailable: ' + e.message); speakBrowser(clean, res, effectiveRate);
+      });
       return;
     }
     speakBrowser(clean, res, effectiveRate);
-  }).then(() => { engine('tts', false); stateMsg.classList.remove('caption'); });
+  });
 }
 function speakBrowser(clean, res, rate) {
     if (!('speechSynthesis' in window)) return res();
@@ -1094,8 +1184,9 @@ let speechPulse = 0, wordTimer = 0, lastSpoken = { text: '', at: 0 };
 // Speak while writing (speech-stream.js): sentences of the answer are spoken as they are finished, one at a time.
 const earlyNeural = () => settings.persona === 'friday' && !settings.voice && settings.neuralVoice !== false;   // English only: other languages are translated after the stream
 const speechQueue = SpeechStream.createQueue({
-  prefetch: clean => (earlyNeural() ? neuralClip(clean, 'en') : undefined),
-  play: async (clean, prep) => {
+  prefetch: (clean, context) => (!context?.emotion && earlyNeural() ? neuralClip(clean, 'en') : undefined),
+  play: async (clean, prep, context) => {
+    if (context?.emotion) return playEmotion(clean, context);
     engine('tts', true);
     try {
       lastSpoken = { text: clean, at: Date.now() };
@@ -1104,8 +1195,52 @@ const speechQueue = SpeechStream.createQueue({
     } finally { if (!speechQueue.waiting) { engine('tts', false); stateMsg.classList.remove('caption'); } }
   },
 });
+async function playEmotion(clean, { emotion, rate }) {
+  const controller = new AbortController();
+  emotionPlayback = controller;
+  const { signal } = controller;
+  engine('tts', true);
+  try {
+    if (!settings.emotionMode || !settings.tts) return;
+    if (clean.length > EmotionVoice.maxText) return await speakStandard(clean, rate, signal);
+    $('#emotionVoiceNote').textContent = 'Preparing Rumik speech. The first reply can take about a minute.';
+    setState('SPEAKING', 'Preparing expressive voice…');
+    try {
+      const response = await fetch(API + '/emotion-voice', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ text: clean, emotion: emotion.emotion, pace: emotion.pace, language: emotion.language }),
+      });
+      if (!response.ok) {
+        const detail = await response.json().catch(() => ({}));
+        throw new Error(detail.error || 'Expressive audio is unavailable.');
+      }
+      if (!response.headers.get('content-type')?.includes('audio/wav')) throw new Error('Rumik did not return playable audio.');
+      const clip = await response.blob();
+      if (signal.aborted) return;
+      const first = (clean.match(/^[^.!?।]{1,110}[.!?।]?/) || [clean])[0];
+      lastSpoken = { text: clean, at: Date.now() };
+      stateMsg.textContent = first; stateMsg.classList.add('caption'); markLang(stateMsg, first);
+      await playClip(URL.createObjectURL(clip), true);
+      if (!signal.aborted) $('#emotionVoiceNote').textContent = 'Rumik generated this reply locally.';
+    } catch (error) {
+      if (!signal.aborted) {
+        const detail = error.message || 'Expressive audio is unavailable.';
+        $('#emotionVoiceNote').textContent = detail + ' Using the standard voice.';
+        log('warn', 'Emotion Mode: ' + detail);
+        setState('SPEAKING', 'Using standard voice…');
+        await speakStandard(clean, rate, signal);
+      }
+    }
+  } finally {
+    if (emotionPlayback === controller) {
+      emotionPlayback = null;
+      if (signal.aborted && settings.emotionMode) $('#emotionVoiceNote').textContent = 'Expressive speech stopped.';
+      if (!speechQueue.waiting) { engine('tts', false); stateMsg.classList.remove('caption'); }
+    }
+  }
+}
 // "stop" / the STOP button / Esc: the voice, the sentences still waiting, and the answer being written, all at once.
-function stopEverything() { stopSpeaking(); if (llmAbort) llmAbort.abort(); }
+function stopEverything() { window.AssistantPage?.cancelVoice(); stopSpeaking(); if (llmAbort) llmAbort.abort(); }
 // Keeps Telugu/Kannada letters too — otherwise every Telugu reply looked empty and was never recognised as an echo.
 const simpleWords = s => String(s).toLowerCase().replace(/[^a-zఀ-೿' ]/g, ' ').replace(/\s+/g, ' ').trim();
 // Chrome's speechSynthesis.speaking can stay stuck at true after a reply; trusting it forever kept the wake word
@@ -1227,7 +1362,7 @@ function typeMD(el, text, instant) {
   });
 }
 const replyQ = []; let pumping = false;
-function jarvisSay(o) { replyQ.push(o); pump(); }
+function jarvisSay(o) { replyQ.push(settings.emotionMode ? { ...o, emotionSignal: responseEmotionSignal } : o); pump(); }
 async function pump() {
   if (pumping) return; pumping = true;
   while (replyQ.length) { const o = replyQ.shift(); await renderReply(o); if (replyQ.length) await sleep(140); }
@@ -1245,18 +1380,30 @@ async function renderReply(o) {
   const typed = o.node ? Promise.resolve() : typeMD(node.bodyEl, text, o.instant);
   // spokenEarly: the answer was already spoken sentence by sentence while it was being written; only the closing note (if any) is left to say
   const spoken = o.spokenEarly ? (async () => { if (o.earlySuffix && settings.tts) speechQueue.add(o.earlySuffix); await speechQueue.idle(); })()
-    : (!o.noTTS && settings.tts) ? speak(o.speak || text) : sleep(200);
+    : (!o.noTTS && settings.tts) ? speak(o.speak || text, { alert: o.alert, signal: o.emotionSignal, standardVoice: o.standardVoice }) : sleep(200);
   if (o.card) {
     const dl = document.createElement('dl'); dl.className = 'info-card';
     dl.innerHTML = o.card.map(([k, v]) => '<dt>' + escHtml(k) + '</dt><dd>' + escHtml(v) + '</dd>').join('');
     node.extraEl.appendChild(dl);
   }
   if (o.confirm) {
+    if (document.body.classList.contains('immersive') && window.JarvisCode?.state.on) window.JarvisCode.open(false);
     const d = document.createElement('div'); d.className = 'confirmRow';
     const yes = document.createElement('button'); yes.className = 'cbtn danger'; yes.textContent = o.confirm.yes || 'CONFIRM';
     const no = document.createElement('button'); no.className = 'cbtn'; no.textContent = o.confirm.no || 'CANCEL';
-    yes.addEventListener('click', () => { d.classList.add('done'); sfx.ok(); o.confirm.onConfirm(); });
-    no.addEventListener('click', () => { d.classList.add('done'); if (o.confirm.onCancel) o.confirm.onCancel(); else jarvisSay({ text: 'Understood — cancelled.', intent: 'CANCELLED' }); });
+    let settled = false, untrack;
+    const answer = ok => {
+      if (settled) return;
+      settled = true; yes.disabled = no.disabled = true; d.classList.add('done'); untrack?.();
+      if (o.isPending && !o.isPending()) return;
+      if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.approval(ok,o.correctionCommand);
+      if (ok) { sfx.ok(); o.confirm.onConfirm(); }
+      else if (o.confirm.onCancel) o.confirm.onCancel();
+      else jarvisSay({ text: 'Understood — cancelled.', intent: 'CANCELLED' });
+    };
+    if (o.correctionCommand) untrack = window.AssistantPage?.trackApproval(o.correctionCommand, () => answer(false), o.isPending);
+    yes.addEventListener('click', () => answer(true));
+    no.addEventListener('click', () => answer(false));
     d.append(yes, no); node.extraEl.appendChild(d);
   }
   if (o.actions) {
@@ -1271,6 +1418,13 @@ async function renderReply(o) {
     node.extraEl.appendChild(d);
   }
   if (o.trace && (settings.inspect || o.showTrace)) node.extraEl.appendChild(traceBlock(o.trace));
+  if (o.receiptId && typeof ActionReceipts !== 'undefined') {
+    const receipt = document.createElement('div'); receipt.className = 'action-receipt'; receipt.dataset.receiptId = o.receiptId;
+    const current = ActionReceipts.list().find(x => x.id === o.receiptId);
+    const badge = document.createElement('span'); badge.className = 'receipt-status ' + (current ? current.status : 'pending'); badge.textContent = current ? current.status.toUpperCase() : 'CHECKING';
+    const note = document.createElement('span'); note.className = 'receipt-note'; note.textContent = current ? current.note : 'Checking what happened…';
+    receipt.append(badge, note); node.extraEl.appendChild(receipt);
+  }
   if (text && !o.noLog) logChat('assistant', text, meta);
   messages.scrollTop = messages.scrollHeight;
   await Promise.all([typed, spoken]);
@@ -1286,26 +1440,7 @@ function restoreChat() {
 }
 
 /* ============ safe math ============ */
-function tryCalc(text) {
-  let e = text.toLowerCase()
-    .replace(/(\d+(?:\.\d+)?)\s*(?:%|percent) of\s*(\d+(?:\.\d+)?)/g, '($1/100*$2)')
-    .replace(/(?:square root of|sqrt)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?/g, (_, n) => String(Math.sqrt(+n)))
-    .replace(/(?:cube root of|cbrt)\s*\(?\s*(\d+(?:\.\d+)?)\s*\)?/g, (_, n) => String(Math.cbrt(+n)))
-    .replace(/(\d+(?:\.\d+)?)\s*squared/g, '($1**2)').replace(/(\d+(?:\.\d+)?)\s*cubed/g, '($1**3)')
-    .replace(/(\d+)\s*!/g, (_, n) => { let f = 1; for (let i = 2; i <= Math.min(+n, 170); i++) f *= i; return String(f); })
-    .replace(/what is|what's|calculate|compute|solve|evaluate|equals|equal to|\?|=/g, ' ')
-    .replace(/\bplus\b/g, '+').replace(/\bminus\b/g, '-').replace(/\b(times|multiplied by|into)\b/g, '*')
-    .replace(/\b(divided by|over|by)\b/g, '/').replace(/\b(mod|modulo)\b/g, '%').replace(/to the power of|\bpower\b/g, '**')
-    .replace(/(\d)\s*[x×]\s*(?=[\d(])/g, '$1*').replace(/÷/g, '/').replace(/\^/g, '**').replace(/(\d),(\d{3})/g, '$1$2');
-  e = e.replace(/[^0-9+\-*/().%\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!/\d/.test(e) || !/[+\-*/%]/.test(e.replace(/^-/, ''))) return null;
-  if (!/^[0-9+\-*/().%\s]+$/.test(e)) return null;
-  try {
-    const val = Function('"use strict";return (' + e + ')')();
-    if (typeof val !== 'number' || !isFinite(val)) return null;
-    return { expr: e, val: parseFloat(val.toPrecision(12)) };
-  } catch (err) { return null; }
-}
+const tryCalc = NLU.tryCalc;
 
 /* ============ CS quick tools ============ */
 const BASES = { binary: 2, bin: 2, hex: 16, hexadecimal: 16, octal: 8, oct: 8, decimal: 10, dec: 10 };
@@ -1395,29 +1530,51 @@ function restoreTimers() {
 }
 let focus = null;
 // A focus session (and its break) survives a reload: its state is kept in the shared store and picked up again when the page opens, if its time has not run out.
-const saveFocus = () => { try { store.set('jarvis.focusState', focus ? { phase: focus.phase, end: focus.end, min: focus.min, count: focus.count, subject: focus.subject || '' } : null); } catch (e) {} };
+const saveFocus = () => { try { store.set('jarvis.focusState', focus ? { phase: focus.phase, end: focus.end, min: focus.min, count: focus.count, subject: focus.subject || '', sound: focus.sound || '' } : null); } catch (e) {} };
+function renderFocusAudio() {
+  const button = $('#focusAudioControl');
+  button.hidden = focus?.phase !== 'focus' || !FocusAudio.valid(focus.sound);
+  button.textContent = focusAudio.playing() ? 'Mute focus audio' : 'Play focus audio';
+  window.MediaCenter?.refresh();
+}
+async function playFocusAudio() {
+  const session = focus;
+  if (session?.phase !== 'focus' || !FocusAudio.valid(session.sound)) return false;
+  window.MediaCenter?.pause();
+  const started = await focusAudio.play(session.sound);
+  renderFocusAudio();
+  return started && session === focus;
+}
+$('#focusAudioControl').addEventListener('click', async () => {
+  if (focusAudio.playing()) { focusAudio.stop(); renderFocusAudio(); }
+  else if (!await playFocusAudio()) toast('Focus audio could not start in this browser.');
+});
 function restoreFocus() {
   try {
     const f = store.get('jarvis.focusState', null);
     if (!f || !f.end || f.end <= Date.now() || (f.phase !== 'focus' && f.phase !== 'break') || focus) { if (f) store.set('jarvis.focusState', null); return false; }
-    focus = { phase: f.phase, end: f.end, min: f.min || 25, count: f.count || 0, subject: f.subject || undefined };
+    focus = { phase: f.phase, end: f.end, min: f.min || 25, count: f.count || 0, subject: f.subject || undefined, sound: f.sound };
+    renderFocusAudio();
     log('info', 'restored the ' + f.phase + ' session after the reload');
     return true;
   } catch (e) { return false; }
 }
 const fmtLeft = ms => { const s = Math.ceil(ms / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' + pad(Math.floor(s % 3600 / 60)) : Math.floor(s / 60)) + ':' + pad(s % 60); };
-function startFocus(min) {
+function startFocus(min, sound = '') {
   stopFocus(true);
   min = clamp(Math.round(min || settings.focusMin || 25), 1, 180);
   const saved = store.get('jarvis.focusToday', { d: '', n: 0 });
   const count = saved.d === new Date().toDateString() ? saved.n : 0;
-  focus = { phase: 'focus', end: Date.now() + min * 6e4, min, count };
+  focus = { phase: 'focus', end: Date.now() + min * 6e4, min, count, sound };
   saveFocus();
+  renderFocusAudio();
   return min;
 }
 function stopFocus(silent) {
   if (!focus) return false;
+  if (focus.phase === 'focus' && Number(store.get('jarvis.quietUntil', 0)) === focus.end) store.set('jarvis.quietUntil', 0);
   focus = null; $('#focusStat').hidden = true; saveFocus();
+  focusAudio.stop(); renderFocusAudio();
   if (!silent) log('info', 'focus session stopped');
   return true;
 }
@@ -1436,6 +1593,7 @@ function focusTick(now) {
     store.set('jarvis.focusToday', { d: new Date().toDateString(), n: focus.count });
     const b = clamp(+settings.breakMin || 5, 1, 60);
     focus.phase = 'break'; focus.end = now + b * 6e4; saveFocus();
+    focusAudio.stop(); renderFocusAudio();
     notify('Focus session complete', 'Take a ' + b + '-minute break.');
     jarvisSay({ text: 'Focus session ' + focus.count + ' complete, ' + Persona.sir() + '. Well done. I would recommend a ' + b + '-minute break — stretch, and perhaps some water.', intent: 'FOCUS', tool: 'focus' });
   } else {
@@ -1470,9 +1628,9 @@ const announced = new Set();
 async function claimAlert(key, ttlSec) {
   try {
     const r = await fetch('api/claim', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key, ttlSec: Math.round(ttlSec) || 3600 }) });
-    if (!r.ok) return true;
+    if (!r.ok) return !key.startsWith('routine:') && !key.startsWith('daily-briefing:');
     const j = await r.json(); return j.won !== false;
-  } catch (e) { return true; }
+  } catch (e) { return !key.startsWith('routine:') && !key.startsWith('daily-briefing:'); }
 }
 /* ---- phone commands (ntfy), only after the server checked an authenticator unlock (scheduler.js) ---- */
 // Everyday commands work as on the laptop. Replies travel through ntfy's public server, so nothing that would send
@@ -1501,7 +1659,7 @@ async function handlePhone(text) {
       const r = await Routines.run(routine); // unattended: only the routine's no-permission steps run
       reply = phonePlain(r && r.text) || 'Done.';
       if (r) jarvisSay(Object.assign({}, r, { noTTS: true }));
-    } else if (p.intent === 'CONVERSATION' || p.confidence < 0.85) {
+    } else if (p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE) {
       const ai = llmReady() ? await askLLM(text, { noTools: true }) : null;
       if (ai && ai.text) { logChat('assistant', ai.text, ai.meta); reply = ai.text; } else reply = 'The local AI isn’t available right now.';
     } else if (PHONE_DENY.has(p.intent)) {
@@ -1554,7 +1712,7 @@ function tasksTick(now) {
           continue;
         }
         claimAlert('routine:' + r.id + ':' + dueAt, 6 * 3600).then(won => {
-          if (won) { log('ok', 'scheduled routine: ' + text); Routines.runById(routineId); } else log('info', 'scheduled routine "' + text + '" is run by another tab');
+          if (won) { log('ok', 'scheduled routine: ' + text); Routines.runById(routineId, true); } else log('info', 'scheduled routine "' + text + '" is run by another tab');
         });
         continue;
       }
@@ -1593,13 +1751,39 @@ setInterval(() => {
   tasksTick(now);
 }, 500);
 restoreTimers(); restoreFocus();
+let lastSafetyEpoch = store.get('jarvis.emergencyEpoch', -1);
+function applySafetyState(result) {
+  if (!Number.isSafeInteger(result.epoch) || result.epoch <= lastSafetyEpoch) return false;
+  lastSafetyEpoch = result.epoch;
+  store.set('jarvis.emergencyEpoch', result.epoch);
+  store.set('jarvis.emergencyStopped', result.stopped); store.set('jarvis.panic', result.stopped);
+  if (result.stopped) {
+    revisionTask?.stop();
+    if (typeof Watch !== 'undefined') Watch.stopRoom();
+    stopEverything(); inputQueue.length = 0;
+    if (typeof Agent !== 'undefined') Agent.cancel();
+    if (pendingApproval) { const reject = pendingApproval; pendingApproval = null; reject(false); }
+    window.AssistantPage?.cancelVoice();
+  }
+  renderPanic(); return true;
+}
 if (serverScheduler && 'EventSource' in window) {
   const events = new EventSource('api/events');
+  events.addEventListener('emergency-stop', e => {
+    applySafetyState(JSON.parse(e.data));
+  });
+  events.addEventListener('agent-job', e => {
+    const ev = JSON.parse(e.data);
+    if (!ev.lead || ev.quiet) return;
+    toast('Task ' + ev.status + ': ' + ev.goal);
+    jarvisSay({ text: 'Background task **' + ev.status + '**: ' + ev.goal + '. Say “show background tasks” to review the result.', noPersona: true, noTTS: true });
+    void window.AgentRuntimePage?.refreshJobs();
+  });
   events.addEventListener('reminder', e => {
     const ev = JSON.parse(e.data);
     const r = reminders.find(x => x.id === ev.id);
     if (r) { r.at = ev.at; r.fired = ev.fired; saveTasks(); }
-    if (!ev.lead) return; // only one open tab announces it
+    if (!ev.lead || ev.quiet) return; // only one open tab announces it
     if (ev.digest) { sfx.alarm(); jarvisSay({ text: ev.text, intent: 'WEEK_REPORT', noTTS: true }); return; } // the Sunday weekly summary
     if (r && r.kind === 'tenders' && typeof Tenders !== 'undefined') { log('ok', 'tender digest'); Tenders.digest(r); return; }   // the daily KPPP digest (tenders-page.js)
     sfx.alarm(); toast('⏰ ' + ev.text, true); notify('Reminder', ev.text);
@@ -1613,6 +1797,9 @@ if (serverScheduler && 'EventSource' in window) {
   const SYNCED = {
     'jarvis.todos': v => { todos = v; }, 'jarvis.reminders': v => { reminders = v; }, 'jarvis.deadlines': v => { deadlines = v; }, 'jarvis.classes': v => { classes = v; },
     'jarvis.attendance': v => { attendance = v || {}; }, 'jarvis.marks': v => { marks = v || []; }, 'jarvis.studyPlans': v => { studyPlans = v; }, 'jarvis.memory': v => { memory = v; },
+    'jarvis.actionReceipts': v => { if(typeof ActionReceipts!=='undefined')ActionReceipts.adopt(v); },
+    [DailyFeatures.key]: () => renderSavedWorkspaces(),
+    [ActivityLog.key]: () => {},
     'jarvis.expenses': () => {}, 'jarvis.habits': () => {}, 'jarvis.budget': () => {},       // read from the store each time they are used
   };
   // A backup was restored or imported (from this tab or another one): everything on screen is out of date, so reload rather than risk writing the old copy back.
@@ -1622,7 +1809,7 @@ if (serverScheduler && 'EventSource' in window) {
     const ev = JSON.parse(e.data), take = SYNCED[ev.key];
     if (!take || ev.src === TAB_ID) return;
     if (ev.value === null && !/budget/.test(ev.key)) return;
-    if (/memory|todos|reminders|deadlines|classes|studyPlans|expenses|habits/.test(ev.key) && !Array.isArray(ev.value)) return;
+    if (/memory|todos|reminders|deadlines|classes|studyPlans|expenses|habits|actionReceipts|workspaces|activityLog/.test(ev.key) && !Array.isArray(ev.value)) return;
     if (!store.adopt(ev.key, ev.value)) return;
     take(ev.value);
     try { renderTasks(); if (ev.key === 'jarvis.memory' && typeof renderMemory === 'function') renderMemory(); if (typeof renderDash === 'function') renderDash(); if (typeof Routines !== 'undefined') Routines.render(); } catch (err) { /* a panel that is not drawn yet */ }
@@ -1662,6 +1849,15 @@ if (serverScheduler && 'EventSource' in window) {
       // Windows' recognizer is offline, so it can still wake JARVIS when the browser's online recognizer cannot.
       // If the browser already caught this wake and is collecting the command, let that path finish instead.
       if (micHeld || awaitingCmd) return;
+      // The command came in one breath with the wake word and the page's own listener didn't take it:
+      // run it directly — that's how fast "Hey Siri → command" should be, with no "Yes, sir?" repeat.
+      if (ev.cmd && Date.now() - lastWakeCommit > 2500) {
+        nativeWakeAt = Date.now(); sfx.wake();
+        log('ok', 'heard the wake word and the command in one breath ("' + ev.cmd.slice(0, 60) + '")');
+        setState('LISTENING', 'Heard: "' + ev.cmd + '"');
+        handleUser(ev.cmd, 'wake');
+        return;
+      }
       nativeWakeAt = Date.now(); sfx.wake();
       log('ok', 'offline Windows wake word heard in the JARVIS tab (' + Math.round(ev.conf * 100) + '%)');
       startDictation({ source: 'wake', prompt: true });
@@ -1669,10 +1865,12 @@ if (serverScheduler && 'EventSource' in window) {
     }
     nativeWakeAt = Date.now(); sfx.wake();
     log('ok', 'wake word heard while you were in another tab/app (“' + ev.text + '”, ' + Math.round(ev.conf * 100) + '%)');
+    if (ev.cmd) nativeCmdPending = ev.cmd;    // "hey jarvis open chrome" from another app: it runs when we're back in front
     const r = await callTool('/wake/front', {});
     if (r.result !== 'front') {
       // No JARVIS window to bring forward (e.g. a background tab in a browser window showing another tab).
-      try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification('JARVIS — I heard you', { body: 'Click here, then say your command.' }); n.onclick = () => { window.focus(); n.close(); }; } } catch (x) {}
+      nativeCmdPending = '';
+      try { if ('Notification' in window && Notification.permission === 'granted') { const n = new Notification('JARVIS — I heard you' + (ev.cmd ? ': ' + ev.cmd : ''), { body: 'Click here, then say your command.' }); n.onclick = () => { window.focus(); n.close(); }; } } catch (x) {}
       toast('I heard “' + settings.wakeWord + '” — switch to JARVIS and say your command', true);
     }
     if (!document.hidden && document.hasFocus()) wakePageBack();
@@ -1681,16 +1879,17 @@ if (serverScheduler && 'EventSource' in window) {
   events.addEventListener('trigger', e => {
     const ev = JSON.parse(e.data);
     if (!ev.lead) return;
-    sfx.alarm(); log('ok', 'trigger: ' + ev.text);
-    jarvisSay({ text: ev.text, intent: 'TRIGGER', noTTS: true });
-    if (typeof Routines !== 'undefined') Routines.runById(ev.routineId);
+    log('ok', 'trigger: ' + ev.text);
+    if (!ev.quiet) { sfx.alarm(); jarvisSay({ text: ev.text, intent: 'TRIGGER', noTTS: true }); }
+    if (typeof Routines !== 'undefined') Routines.runById(ev.routineId, true);
   });
   // Charger plugged in / unplugged (announced by the server, needs no trigger): one tab says it out loud.
-  events.addEventListener('charger', e => {
+  events.addEventListener('charger', async e => {
     const ev = JSON.parse(e.data);
-    if (!ev.lead || settings.chargerAlerts === false) return;
+    if (!ev.lead || ev.quiet || settings.chargerAlerts === false) return;
     const line = ev.plugged ? 'Charger connected' : 'Charger disconnected';
     const detail = typeof ev.battery === 'number' ? ' — battery at ' + ev.battery + '%' : '';
+    if (await window.AssistantPage?.quietAlert('charger', line + detail)) return;
     sfx.wake(); toast('🔌 ' + line + detail, true); notify('Charger', line + detail.replace(' — ', ', '));
     log('ok', 'charger: ' + line + detail);
     jarvisSay({ text: '🔌 **' + line + '**' + detail + '.', speak: line + ', ' + Persona.Sir() + '.', intent: 'CHARGER_ALERTS' });
@@ -1702,7 +1901,7 @@ if (serverScheduler && 'EventSource' in window) {
   });
   events.addEventListener('deadline', e => {
     const ev = JSON.parse(e.data);
-    if (!ev.lead) return;
+    if (!ev.lead || ev.quiet) return;
     const hrs = Math.max(1, Math.round((ev.due - Date.now()) / 36e5));
     sfx.wake(); toast('⏳ ' + ev.title + ' is due soon', true); notify('Heads up', ev.title + ' is due at ' + fmtTime(ev.due));
     jarvisSay({ text: '⏳ **' + ev.title + '** is due at ' + fmtTime(ev.due) + ' — about ' + hrs + 'h left.', intent: 'ALERT', alert: true, suggestions: ['Start a focus session', 'Block distractions'] });
@@ -1962,8 +2161,9 @@ function conversationReply(p) {
     case 'REMEMBER': {
       const m = p.original.match(/(?:remember|note that|keep in mind)\s+(?:that\s+|this\s+)?(.+)/i);
       const fact = (m ? m[1] : p.original).trim().replace(/[.!]$/, '');
-      memAdd('note', cap(fact)); log('ok', 'memory saved');
-      return { text: 'Got it — I will remember that ' + fact.replace(/^my /i, 'your ').replace(/\bi am\b/i, 'you are').replace(/\bi\b/g, 'you') + '.' };
+      if (!memAdd('note', cap(fact))) return { text: 'That note is already in your inbox.', noLocalize: true };
+      log('ok', 'memory saved');
+      return { text: 'Saved to your local Notes inbox.', noLocalize: true };
     }
     case 'RECALL_ALL':
       if (!memory.length) return { text: 'My memory of you is empty so far. Tell me things like "remember that my exam is on the 12th".' };
@@ -2115,6 +2315,8 @@ let stats = store.get('jarvis.stats', {});
 let triggers = store.get('jarvis.triggers', []);       // [{id,routineId,routineName,when,label,cooldownMin,enabled}] — the server watches these (scheduler.js)
 const saveTriggers = () => { store.set('jarvis.triggers', triggers); renderTriggers(); };
 let sessions = store.get('jarvis.sessions', []);       // [{t,min,subject}] completed focus sessions
+const activityLog = ActivityLog.create({ store, id: () => crypto.randomUUID(),
+  numbers: phrase => NLU.normalize(phrase).text, focusHistory: () => store.get('jarvis.sessions', []) });
 let studyPlans = store.get('jarvis.studyPlans', []);   // [{id,name,examDate,days:[{date,topic,kind,done}]}]
 const saveStudyPlans = () => { store.set('jarvis.studyPlans', studyPlans); renderDash(); };
 function logSession(min, subject) {
@@ -2122,6 +2324,75 @@ function logSession(min, subject) {
   if (sessions.length > 300) sessions = sessions.slice(-300);
   store.set('jarvis.sessions', sessions);
 }
+async function briefingSuggestion() {
+  const now = Date.now();
+  const activityEntries = () => ActivityLog.rows(store.get(ActivityLog.key, []), store.get('jarvis.sessions', []));
+  const selection = () => ActivityLog.pick({ now: Date.now(), deadlines, todos, paused: revisionTask?.paused(), entries: activityEntries() });
+  const next = selection();
+  if (!next) return {};
+  const { minute } = ActivityLog;
+  const yesterday = ActivityLog.report(activityEntries(), 'yesterday', next.subject, now);
+  const logged = yesterday.reduce((total, row) => total + row.min, 0);
+  const detail = [next.reason];
+  if (next.deadline) detail.push('Due ' + new Date(next.deadline.due).toLocaleString() + '.');
+  if (logged) detail.push('You logged ' + logged + ' minutes on related work yesterday.');
+  const today = new Date(now), tomorrow = new Date(now);
+  tomorrow.setHours(24, 0, 0, 0);
+  const cutoff = next.deadline?.due > now ? Math.min(+tomorrow, next.deadline.due) : +tomorrow;
+  const busyPeriods = classes.filter(row => Number(row.day) === today.getDay()).map(row => {
+    const start = new Date(now).setHours(row.h, row.m, 0, 0);
+    return { start, end: start + (Number(row.durationMin) || 60) * minute };
+  });
+  if (focus?.end > now) busyPeriods.push({ start: now, end: focus.end });
+  const calendarStatus = await getJSON('/calendar/status');
+  let coverage = calendarStatus?.configured === false ? 'local timetable' : '';
+  if (calendarStatus?.configured) {
+    const calendar = await getJSON('/calendar/events?availability=1&from=' + now + '&to=' + +tomorrow);
+    if (!calendar?.incomplete && !calendar?.error && Array.isArray(calendar?.events)) {
+      coverage = 'local timetable and connected calendar';
+      busyPeriods.push(...calendar.events);
+    }
+  }
+  const startHour = Number(settings.studyDayStart ?? 8), endHour = Number(settings.studyDayEnd ?? 22);
+  const minutes = clamp(Math.round(Number(settings.focusMin) || 25), 5, 180);
+  const slot = coverage && startHour < endHour && AssistantTools.slots({
+    from: now, to: cutoff, minutes, busy: busyPeriods, startHour, endHour,
+  })[0];
+  if (slot) detail.push('A ' + minutes + '-minute block fits at ' + fmtTime(slot.start) + ' using the ' + coverage + '.');
+  else if (!coverage) detail.push('Calendar availability could not be checked.');
+  else detail.push('No ' + minutes + '-minute block fits before the cutoff in your study hours.');
+  const actions = [];
+  let running = false;
+  function action(label, run) {
+    actions.push({ label, fn: async () => {
+      if (running || busy || pendingApproval) { toast('Wait for the current command to finish.', true); return; }
+      if (store.get('jarvis.emergencyStopped', false)) { toast('Emergency stop is active.', true); return; }
+      const current = selection();
+      if (!current || current.kind !== next.kind || current.id !== next.id || current.title !== next.title) {
+        toast('This suggestion has changed. Ask for a fresh briefing.', true);
+        return;
+      }
+      running = true;
+      try { await run(); } finally { running = false; }
+    } });
+  }
+  if (next.kind === 'revision') action('Open paused revision task', () => handleUser('show revision task', 'text'));
+  // Offer immediate focus only when it fits around the timetable and an existing block.
+  if (slot && slot.start <= now + 5 * minute) action('Start ' + minutes + ' min focus', async () => {
+    if (focus?.end > Date.now() || Date.now() - now > 5 * minute) { toast('Ask for a fresh briefing before starting focus.', true); return; }
+    const p = { intent: 'FOCUS_START', original: 'Start a focus session', text: 'start a focus session', args: { minutes, subject: next.subject.slice(0, 100) }, confidence: 1 };
+    await deliver(await executeTool(p, p.original), p);
+  });
+  const reminderText = 'Work on ' + next.title;
+  action('Remind me in 30 min', async () => {
+    if (reminders.some(row => row.text === reminderText && !row.fired && row.at > Date.now())) { toast('A reminder is already set.'); return; }
+    const p = { intent: 'REMIND', original: 'Remind me in 30 minutes', text: 'remind me in 30 minutes', args: { when: 'in 30 minutes', text: reminderText }, confidence: 1 };
+    await deliver(await executeTool(p, p.original), p);
+  });
+  return { card: [['Suggested next step', next.title], ['Why', detail.join(' ')]], actions,
+    summary: 'Suggested next step: ' + next.title + '. ' + detail.join(' ') };
+}
+
 function bumpStat(key, n) {
   const d = todayKey();
   stats[d] = stats[d] || {};
@@ -2188,7 +2459,7 @@ async function doResearch(q, extraSuggestions) {
   const sources = '\n\n**Sources**\n' + r.results.slice(0, 4).map((x, i) => (i + 1) + '. [' + x.title + '](' + x.url + ')').join('\n');
   // Search Mode is terminal: render retrieved evidence and return before any LLM prompt is built.
   const evidence = r.results.slice(0, 5).map((x, i) => {
-    const page = (r.pages || []).find(p => p.url === x.url) || (r.pages || [])[i];
+    const page = (r.pages || []).find(p => p.url === x.url);
     const excerpt = String((page && page.text) || x.snippet || '').replace(/\s+/g, ' ').trim().slice(0, 650);
     return '### [' + (i + 1) + '] [' + (x.title || x.url) + '](' + x.url + ')\n' + (excerpt || x.snippet || 'No readable passage was extracted from this page.');
   }).join('\n\n');
@@ -2197,7 +2468,11 @@ async function doResearch(q, extraSuggestions) {
   if (!llmReady()) return { text: directEvidence + '\n\n_The local model is unavailable, so I have shown the evidence without synthesis._', suggestions: extraSuggestions, noPersona: true, tool: 'research' };
   if (typeof isCloudModel === 'function' && isCloudModel(llm.model))
     return { text: directEvidence + '\n\n_AI Research Mode requires a local model. Your selected model appears to be cloud-hosted, so I did not send the research question or evidence to it. Select a local Ollama model to enable synthesis._', suggestions: ['Choose a local Ollama model'], noPersona: true, tool: 'research' };
-  const pages = r.pages.map((x, i) => '[' + (i + 1) + '] ' + x.title + ' (' + x.url + ')\n' + ((x.text || '').length > 200 ? x.text : x.snippet).slice(0, 3000)).join('\n\n');
+  const pages = r.results.slice(0, 4).map((x, i) => {
+    const page = (r.pages || []).find(p => p.url === x.url);
+    const extracted = String(page?.text || '').trim();
+    return '[' + (i + 1) + '] ' + x.title + ' (' + x.url + ')\n' + (extracted || String(x.snippet || '')).slice(0, 3000);
+  }).join('\n\n');
   // Something that changes (a winner, a price, news): a small model will happily "remember" a years-old answer, so the
   // code decides. Results that don't even mention the question's key words are reported as such, without the AI.
   const changing = TIME_SENSITIVE.test(q.toLowerCase()) || /\b(last|recent|now|right now|score|standings)\b/i.test(q);
@@ -2348,8 +2623,10 @@ function alertOnce(key, everyMs, msg, suggestions) {
   const last = alertedAt.get(key);
   if (last && (everyMs === Infinity || Date.now() - last < everyMs)) return;
   alertedAt.set(key, Date.now());
-  claimAlert('alert:' + key, everyMs === Infinity ? 86400 : Math.max(60, everyMs / 1000)).then(won => {
+  claimAlert('alert:' + key, everyMs === Infinity ? 86400 : Math.max(60, everyMs / 1000)).then(async won => {
     if (!won) return;                                  // another open tab already said it
+    const kind = key.startsWith('dl') ? 'deadline' : key.startsWith('evening') ? 'tasks' : key;
+    if (await window.AssistantPage?.quietAlert(kind, msg.replace(/\*\*/g, ''))) return;
     sfx.wake(); toast(msg.replace(/\*\*/g, ''), true); notify('Heads up', msg.replace(/\*\*/g, ''));
     log('warn', 'alert: ' + msg.replace(/\*\*/g, ''));
     const m = msg.match(/^(\p{Extended_Pictographic}\S*)\s+(.*)$/su);
@@ -2386,6 +2663,7 @@ async function smartAlerts() {
     else if (Thresholds.isBatteryLow(b.level, b.status)) alertOnce('battery', Thresholds.reAlertMinutes * 6e4, '🔋 Battery is at **' + b.level + '%** — plug in soon.');
   }
   // ---- Deadlines (existing, now uses Thresholds) ----
+  if (settings.initiative !== 'suggest') return;
   if (!serverScheduler) for (const d of deadlines) if (!d.done && d.due > now && d.due - now <= Thresholds.deadlineWindowH * 36e5) alertOnce('dl' + d.id, Infinity, '⏳ **' + d.title + '** is due at ' + fmtTime(d.due) + ' — about ' + Math.max(1, Math.round((d.due - now) / 36e5)) + 'h left.', ['Start a focus session', 'Block distractions']);
   // ---- Evening nudge (existing, now uses Thresholds) ----
   const h = new Date().getHours(), pend = todos.filter(t => !t.done).length;
@@ -2416,7 +2694,7 @@ function routineFromPattern(sug) {
 // strong enough to surface. If yes, offer it as a non-intrusive toast + chat message.
 setInterval(() => {
   if (busy || state === 'BOOT' || state === 'EXECUTING' || state === 'SPEAKING') return;
-  if (typeof Learn === 'undefined') return;
+  if (settings.initiative !== 'suggest' || typeof Learn === 'undefined') return;
   try {
     const s = Learn.suggest();
     if (!s) return;
@@ -2446,10 +2724,10 @@ function updateLangUI() {
 }
 const THEMES = {
   // Same values as the html[data-theme] accents in ui.css.
-  arc: { label: 'Arc reactor blue', rgb: '111,179,210', hi: '169,211,230' },
-  gold: { label: 'Mark 85 gold', rgb: '233,162,59', hi: '243,199,127' },
-  crimson: { label: 'Crimson', rgb: '205,92,108', hi: '230,161,171' },
-  violet: { label: 'Violet', rgb: '160,140,210', hi: '203,191,232' },
+  arc: { label: 'Arc reactor blue', rgb: '52,87,122', hi: '38,62,91' },
+  gold: { label: 'Mark 85 gold', rgb: '128,81,15', hi: '95,60,11' },
+  crimson: { label: 'Crimson', rgb: '163,52,64', hi: '119,31,45' },
+  violet: { label: 'Violet', rgb: '67,70,120', hi: '48,50,91' },
 };
 function applyTheme(t) {
   if (!THEMES[t]) t = 'arc';
@@ -2651,6 +2929,10 @@ async function executeTool(p, raw) {
 
 /* ============ LLM bridge ============ */
 const LLM_TOOLS = {
+  desktop_windows: () => ({intent:'DESKTOP_WINDOWS'}),
+  desktop_inspect: a => ({intent:'DESKTOP_INSPECT',args:{window:a.window}}),
+  desktop_click: a => ({intent:'DESKTOP_CLICK',args:{control:a.control}}),
+  desktop_fill: a => ({intent:'DESKTOP_FILL',args:{control:a.control,value:a.value}}),
   open_app: (a) => ({ intent: 'OPEN_APPLICATION', args: { app: a.app } }),
   close_app: (a) => ({ intent: 'CLOSE_APPLICATION', args: { app: a.app } }),
   open_url: (a) => ({ intent: 'OPEN_URL', args: { url: a.url } }),
@@ -2670,6 +2952,7 @@ const LLM_TOOLS = {
   media: (a) => ({ intent: { next: 'MEDIA_NEXT', prev: 'MEDIA_PREV', stop: 'MEDIA_STOP' }[a.key] || 'MEDIA_PLAY' }),
   screenshot: () => ({ intent: 'SCREENSHOT' }),
   battery: () => ({ intent: 'SYS_BATTERY' }),
+  ollama_models: args => ({ intent: 'OLLAMA_MODELS', args: { scope: args.scope || 'installed' } }),
   system_info: () => ({ intent: 'SYS_ALL' }),
   processes: () => ({ intent: 'SYS_PROCESSES' }),
   lock: () => ({ intent: 'SYS_LOCK' }),
@@ -2843,8 +3126,9 @@ async function askLLM(userText, opts) {
   const t0 = performance.now();
   let acc = '', raf = 0;
   // Speak while writing: only for ordinary chat answers in English, with the voice on, and never when the answer is cut to "N lines".
-  const early = (opts.earlySpeech && !opts.calmVoice && settings.tts && settings.speakWhileWriting !== false && !limit && Lang.replyLang() === 'en'
-    ? SpeechStream.createEarly({ enqueue: t => speechQueue.add(t), isEnglish: t => Lang.detect(t) === 'en' }) : null);
+  const speechModeAtStart = emotionModeVersion;
+  const early = (opts.earlySpeech && !opts.calmVoice && settings.tts && !settings.emotionMode && settings.speakWhileWriting !== false && !limit && Lang.replyLang() === 'en'
+    ? SpeechStream.createEarly({ enqueue: t => { if (speechModeAtStart === emotionModeVersion) speechQueue.add(t); }, isEnglish: t => Lang.detect(t) === 'en' }) : null);
   // setTimeout rather than rAF so streaming still renders when the window is in the background.
   const paint = () => { raf = 0; if (!/^\s*</.test(acc)) { node.bodyEl.innerHTML = renderMD(acc); node.bodyEl.classList.add('typing'); messages.scrollTop = messages.scrollHeight; } };
   try {
@@ -2896,7 +3180,7 @@ async function askLLM(userText, opts) {
   node.bodyEl.innerHTML = renderMD(answer);
   messages.scrollTop = messages.scrollHeight;
   log('ai', 'AI answered in ' + secs + 's (' + answer.length + ' chars)');
-  const earlyResult = early ? early.finish() : null;   // says the last sentence, and whether "the full answer is on screen" is needed
+  const earlyResult = early && speechModeAtStart === emotionModeVersion ? early.finish() : null;
   return { node, text: answer, limit, early: earlyResult, meta: 'LOCAL AI · ' + llm.model + ' · ' + secs + 's' + (opts.web ? ' · +' + opts.web.source : '') };
 }
 
@@ -2939,8 +3223,8 @@ function resolvePending(norm) {
   }
   if (pd.intent === 'CONFIRM_INTENT') {   // "Did you mean …?" (medium confidence) — yes runs it, no drops it
     const t = norm.original.trim().toLowerCase().replace(/[.!?]+$/, '');
-    if (/^(?:y|yes|yeah|yep|yup|sure|correct|right|exactly|ok(?:ay)?|do it|go ahead|please)$/.test(t)) return Object.assign({}, pd.p, { confidence: 0.95, fromPending: true });
-    if (/^(?:n|no|nope|nah|wrong|not that|cancel)$/.test(t)) return { intent: 'CANCELLED' };
+    if (/^(?:y|yes|yeah|yep|yup|sure|correct|right|exactly|ok(?:ay)?|do it|go ahead|please)$/.test(t)) {if(typeof AdaptiveNLU!=='undefined')AdaptiveNLU.feedback('accepted',pd.p.original||pd.p.text);return Object.assign({}, pd.p, { confidence: 0.95, fromPending: true });}
+    if (/^(?:n|no|nope|nah|wrong|not that|cancel)$/.test(t)) {if(typeof AdaptiveNLU!=='undefined')AdaptiveNLU.feedback('declined',pd.p.original||pd.p.text);return { intent: 'CANCELLED' };}
     return null;
   }
   if (pd.intent === 'DID_YOU_MEAN') {   // "yes" / "2" / "the second one" / "no" — anything else is a new request
@@ -3050,17 +3334,22 @@ async function runAfter(after, aiText, p) {
 async function deliver(result, p) {
   if (!result) return;
   const items = Array.isArray(result) ? result : [result];
+  if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.observe(turnTrace,items[0],p);
+  if (items[0] && !items[0].receiptId && p && p.intent && !/^(CONVERSATION|CANCELLED|CONFIRM|UNKNOWN|SYSTEM|AGENT_RUN|NEGATED)$/.test(p.intent) && typeof Agent !== 'undefined') {
+    items[0].receiptId = Agent.watchSingle(p, null, items[0]);
+  }
   // The inspector: this turn's trace goes with its first reply (and becomes "the last one" for "how did you understand that").
   if (turnTrace && !turnTrace.done && items[0] && !items[0].showTrace) {
     turnTrace.done = true; traceRoute(p && p.viaAI ? 'AI' : 'rules → ' + ((items[0] && items[0].tool) || (p && p.intent) || ''));
     turnTrace.ms = Math.round(performance.now() - turnTrace.t0); items[0].trace = turnTrace; lastTrace = turnTrace;
     // what happened, for "same project" / follow-ups
-    if (p && p.intent && !/^(CANCELLED|CONVERSATION|CONFIRM)$/.test(p.intent)) {
+    if (p && p.intent && !/^(CANCELLED|CONVERSATION|CONFIRM|NEGATED)$/.test(p.intent)) {
       ctx.focus.lastAction = { intent: String(p.intent).slice(0, 80), summary: String(items[0].text || '').split('\n')[0].slice(0, 160), t: Date.now() };
       saveFocusCtx(true); // Persist immediately: a reload must not beat the debounce timer.
     }
   }
   for (const it of items) {
+    if (it.confirm && p?.original) it.correctionCommand ||= p.original;
     if (!it.meta) { it.intent = it.intent || p.intent; it.tool = it.tool || null; it.meta = it.intent + (it.tool ? ' · ' + it.tool + '()' : '') + (p.viaAI ? ' · via AI' : ' · ' + (p.confidence || 1).toFixed(2)); }
     // Rule-based replies get JARVIS's voice; AI answers (it.node) already have it via the system prompt.
     if (!it.node && !it.noPersona && it.text) {
@@ -3120,9 +3409,45 @@ async function confirmCloud(kind) {
   if (ok) cloudAllowed.add(kind);
   return ok;
 }
-async function handleUser(text, source) {
+async function handleUser(text, source, correctedTurn = false) {
+  const safetyText = NLU.normalize(String(text || ''), settings.wakeWord).text;
+  // Emergency controls must bypass busy turns, speech output and pending approvals.
+  if (/^(?:panic(?: mode)?|stop everything|all stop|hold everything|pause everything|freeze all (?:automation|triggers)|emergency stop)[.!?]*$/i.test(safetyText)) {
+    revisionTask?.stop();
+    if (typeof Watch !== 'undefined') Watch.stopRoom();
+    stopEverything(); inputQueue.length = 0;
+    if (typeof Agent !== 'undefined') Agent.cancel();
+    if (pendingApproval) { const reject = pendingApproval; pendingApproval = null; reject(false); }
+    const result = await callTool('/safety/stop', {});
+    if (!result.error) applySafetyState(result);
+    jarvisSay({ text: result.error || 'Emergency stop is active. New actions are blocked and queued work is cancelled. An OS or external operation already accepted may still finish. Say “resume” when ready.', noPersona: true, noTTS: true, instant: true });
+    return;
+  }
+  if (store.get('jarvis.emergencyStopped', false) && /^(?:resume|unpanic|all clear|stand down)[.!?]*$/i.test(safetyText)) {
+    const result = await callTool('/safety/resume', {});
+    if (!result.error) applySafetyState(result);
+    jarvisSay({ text: result.error || 'Ready. Cancelled tasks and old approvals remain cancelled; review any work you want to start again.', noPersona: true, instant: true });
+    return;
+  }
+  if (store.get('jarvis.emergencyStopped', false)) {
+    jarvisSay({ text: 'Emergency stop is active. Say “resume” explicitly before starting another command. Existing task results remain available in Apps.', noPersona: true, noTTS: true, instant: true });
+    return;
+  }
   text = (text || '').trim(); if (!text) return;
   if (typeof window.__lockPing === 'function') window.__lockPing();   // spoken commands count as "still here" for the auto-lock
+  const emotionToggle = EmotionVoice.command(safetyText);
+  if (emotionToggle !== null) {
+    setEmotionMode(emotionToggle);
+    addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text');
+    jarvisSay({ text: emotionToggle ? 'Experimental Emotion Mode is on.' : 'Emotion Mode is off.',
+      intent: 'EMOTION_MODE', noPersona: true, standardVoice: true, instant: true });
+    return;
+  }
+  if (document.body.classList.contains('immersive') && immersiveCloseCommand.test(text)) {
+    closeImmersivePanel(true);
+    return;
+  }
+  if (!correctedTurn && window.AssistantPage?.prepareVoice(text, source, handleUser)) return;
   const rawHeard = text;   // for the inspector: what the mic gave us, before repairs
   // Spoken English: repair words the recogniser mishears ("front and" → frontend) before anything reads it.
   if ((source === 'voice' || source === 'wake') && typeof SpeechFix !== 'undefined' && Lang.detect(text) === 'en') {
@@ -3133,13 +3458,25 @@ async function handleUser(text, source) {
   }
   // "stop" / "be quiet": cuts the voice and the answer being written, at any moment. Handled BEFORE the busy check, because in the middle of a reply the turn is busy.
   // It only acts while JARVIS is actually speaking or writing; otherwise it is an ordinary word again ("stop" ends a quiz, "stop coaching" ends coaching…).
-  if (typeof SpeechStream !== 'undefined' && SpeechStream.STOP_TALKING.test(text) && (isSpeakingNow() || speechQueue.active || llmAbort)) {
+  const stopTask = /^(?:stop|cancel)(?: the task)?[.!?]*$/i.test(text) &&
+    (revisionTask?.active() || (typeof Agent !== 'undefined' && Agent.active?.().length));
+  if (stopTask || (typeof SpeechStream !== 'undefined' && SpeechStream.STOP_TALKING.test(text) && (isSpeakingNow() || speechQueue.active || llmAbort))) {
+    if (stopTask) {
+      revisionTask?.stop();
+      if (typeof Agent !== 'undefined') Agent.cancel();
+      if (pendingApproval) { const answer = pendingApproval; pendingApproval = null; answer(false); }
+    }
     stopEverything();
     addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text');
     jarvisSay({ text: 'Stopped.', intent: 'STOP', noTTS: true, noPersona: true, noLog: true });
     return;
   }
-  if (busy) { inputQueue.push([text, source]); toast('Queued: "' + text.slice(0, 40) + '"'); return; }
+  if (revisionTask?.requestTakeover(text)) {
+    $('#revisionTakeover').hidden = true;
+    toast('Takeover requested. JARVIS will pause at a safe step.');
+    return;
+  }
+  if (busy && !pendingApproval) { inputQueue.push([text, source, correctedTurn]); toast('Queued: "' + text.slice(0, 40) + '"'); return; }
   // A permission card (ALLOW/CANCEL) is still on screen: typed "yes"/"no" presses it. Anything else is a
   // new request — the card stays up until it is answered or cancelled.
   if (typeof pendingApproval === 'function' && pendingApproval) {
@@ -3147,12 +3484,13 @@ async function handleUser(text, source) {
     if (typeof APPROVAL_YES !== 'undefined' && APPROVAL_YES.test(t)) { const done = pendingApproval; pendingApproval = null; addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text'); toast('Approved — carrying on…'); done(true); return; }
     if (!(typeof APPROVAL_NO !== 'undefined' && APPROVAL_NO.test(t))) {
       // not an answer: it waits its turn (the running turn is paused on the card)
-      inputQueue.push([text, source]); toast('Waiting for your answer on the card above — say yes or no. Queued: "' + text.slice(0, 40) + '"', true); return;
+      inputQueue.push([text, source, correctedTurn]); toast('Waiting for your answer on the card above — say yes or no. Queued: "' + text.slice(0, 40) + '"', true); return;
     }
     if (typeof APPROVAL_NO !== 'undefined' && APPROVAL_NO.test(t)) { const done = pendingApproval; pendingApproval = null; addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text'); done(false); return; }
   }
   busy = true; const t0 = performance.now();
   turnTrace = { said: text, heard: rawHeard !== text ? rawHeard : '', source: source || 'text', t0, notes: [] };
+  if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.begin(turnTrace);
   // ✏️ edit: the edited message replaces the original and its reply
   if (editing && source === 'text') { const e = editing; editing = null; const i = findUserEntry(e.text, e.t); if (i >= 0 && e.text !== text) deleteExchange(i, true); }
   try {
@@ -3161,6 +3499,122 @@ async function handleUser(text, source) {
     if (cmdHistory[cmdHistory.length - 1] !== text) { cmdHistory.push(text); if (cmdHistory.length > 50) cmdHistory.shift(); store.set('jarvis.cmdHistory', cmdHistory); }
     log('info', 'input (' + (source || 'text') + '): "' + text + '"');
     setState('PROCESSING', 'Understanding…');
+
+    if (/^(?:no|nope|do not|don['’]?t|never|stop|quit|please|wait)\b/i.test(text)) {
+      const negation = NLU.classify(NLU.normalize(text, settings.wakeWord), ctx);
+      if (negation.intent === 'NEGATED') {
+        await deliver(await executeTool(negation, text), negation);
+        return;
+      }
+    }
+    let revision;
+    if (!ctx.answerOnly && !ctx.pending) {
+      try { revision = await revisionTask?.command(text); }
+      finally { $('#revisionTakeover').hidden = true; }
+    }
+    if (revision) {
+      const actions = [];
+      function addOpen(label, path) {
+        if (!path) return;
+        actions.push({ label, fn: async () => {
+          if (store.get('jarvis.emergencyStopped', false)) { toast('Emergency stop is active.', true); return; }
+          const result = await callTool('/tool/openFile', { name: path, exactKind: 'file' });
+          if (!result.success) toast(result.error || 'Could not open the file.', true);
+        } });
+      }
+      function addCommand(label, command) {
+        actions.push({ label, fn: () => {
+          if (!revisionTask.matches(revision)) { toast('Use the controls on the latest revision task reply.', true); return; }
+          if (busy) { toast('Wait for the current step, or use Take over study task.', true); return; }
+          void handleUser(command, 'text');
+        } });
+      }
+      addOpen('Open source notes', revision.source);
+      if (revision.file) {
+        if (revision.paused) {
+          addOpen('Edit revision sheet', revision.file);
+          addCommand('Continue from here', 'continue from here');
+        } else {
+          addOpen('Open revision sheet', revision.file);
+          addCommand('Take over', 'take over the revision sheet');
+        }
+      }
+      for (const choice of revision.choices || []) addCommand(choice, choice);
+      if (actions.length) revision.actions = actions;
+      await deliver({ ...revision, noPersona: true, noLocalize: true }, { intent: 'REVISION_SHEET', confidence: 1, original: text });
+      return;
+    }
+    const marks = await marksChatCommand(safetyText);
+    if (marks) {
+      await deliver({ ...marks, noPersona: true, noLocalize: true }, { intent: 'SYSTEM', confidence: 1, text });
+      return;
+    }
+
+    if (document.body.classList.contains('immersive')) {
+      const view = /^(?:jarvis[, ]+)?(?:show|open) (?:my |the )?(calendar|tasks|notes|workspaces|media)[.!?]?$/i.exec(text)?.[1].toLowerCase();
+      if (view) {
+        openImmersivePanel(view);
+        if (view === 'notes') void window.AssistantPage?.refreshInbox();
+        await deliver({ text: 'Opened ' + immersiveViews[view].title + '.', noPersona: true, noLocalize: true },
+          { intent: 'IMMERSIVE_VIEW', confidence: 1, text });
+        return;
+      }
+    }
+
+    const account = await window.AccountPage?.command(text);
+    if(account){await deliver(account,{intent:'ACCOUNT_READ',confidence:1,text,original:text});return;}
+    const runtime = await window.AgentRuntimePage?.command(text);
+    if (runtime) {
+      await deliver({ ...runtime, noPersona: true, noLocalize: true }, { intent:'AGENT_RUNTIME', confidence:1, text, original:text });
+      return;
+    }
+    const form = !ctx.answerOnly && !ctx.pending && source !== 'phone' && await window.ManagedBrowserPage?.command(text);
+    if (form) {
+      if (form.silent) return;
+      await deliver({ ...form, noPersona: true, noLocalize: true, noTTS: true }, { intent: 'GOOGLE_FORM', confidence: 1 });
+      return;
+    }
+    const desktop = !ctx.answerOnly && !ctx.pending && source !== 'phone' && await window.DesktopControl?.command(text);
+    if (desktop) {
+      await deliver({ ...desktop, noPersona: true, noLocalize: true }, { intent:'DESKTOP_CONTROL', confidence:1, text, original:text });
+      return;
+    }
+    const activity = !ctx.answerOnly && !ctx.pending && activityLog.command(text);
+    if (activity) {
+      await deliver({ ...activity, noPersona: true, noLocalize: true }, { intent: 'ACTIVITY_LOG', confidence: 1 });
+      return;
+    }
+    const extra = await window.AssistantPage?.command(text);
+    if (extra) {
+      await deliver({ ...extra, noLocalize: true }, { intent: 'DAILY_TOOLS', text, original: text, confidence: 1 });
+      return;
+    }
+
+    const mediaReply = await window.MediaCenter?.command(text);
+    if (mediaReply) {
+      await deliver({ text: mediaReply, noPersona: true, noLocalize: true }, { intent: 'MEDIA_PLAYER', confidence: 1, text });
+      return;
+    }
+    const radioReply = await fmRadio.handle(text);
+    if (radioReply) {
+      renderRadio();
+      switchTab('chat');
+      await deliver({ text: radioReply, noPersona: true, noLocalize: true }, { intent: 'FM_RADIO', confidence: 1, text, args: {} });
+      return;
+    }
+
+    const daily = DailyFeatures.parse(text);
+    if (daily) {
+      const reply = await runDailyCommand(daily);
+      await deliver(reply, { intent: reply.intent, confidence: 1, text, args: {} });
+      return;
+    }
+
+    // Opt-in Home Assistant commands are matched only after a connection exists; writes always ask first.
+    if (typeof HomeAssistant !== 'undefined') {
+      const ha = await HomeAssistant.handleCommand(text);
+      if (ha && ha.handled) { await deliver(ha, { intent: ha.intent || 'HOME_ASSISTANT', confidence: 1, text, args: {} }); return; }
+    }
 
     // Persistent research modes. Search Mode never hands retrieved evidence to any LLM.
     const modeText = String(text).trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^jarvis[, ]+/, '');
@@ -3193,12 +3647,45 @@ async function handleUser(text, source) {
     const sw = Lang.switchRequest(text);
     if (sw) { await deliver(setLanguage(sw), { intent: 'LANG_SWITCH', confidence: 1 }); return; }
     // Telugu / Kannada: translate to English for the rule engine; replies come back in the user's language.
-    let cmdText = text;
-    const inLang = Lang.detect(text);
+    if (typeof Understanding !== 'undefined') {
+      const stack=store.get('jarvis.dialogueStack',[]).filter(item=>item.expires>Date.now() && ['REMIND','SET_TIMER','LANG_DAY'].includes(item.pending?.intent));
+      if (/^(?:resume|return to|continue) (?:the |my )?(?:previous|earlier|last) (?:topic|conversation|question)[.!?]*$/i.test(text.trim())) {
+        const saved=stack.pop();store.set('jarvis.dialogueStack',stack);
+        if(saved) {ctx.pending=saved.pending;await deliver({text:saved.pending.intent==='REMIND'?'Returning to your reminder: '+saved.pending.text+'. When should I remind you?':saved.pending.intent==='SET_TIMER'?'Returning to your timer. For how long?':'Returning to your schedule request. Did “kal” mean tomorrow or yesterday?',noPersona:true},{intent:'DIALOGUE_RESUME'});}
+        else await deliver({text:'There is no saved unfinished topic to resume.',noPersona:true},{intent:'DIALOGUE_RESUME'});
+        return;
+      }
+      if (ctx.pending && ['REMIND','SET_TIMER','LANG_DAY'].includes(ctx.pending.intent)) {
+        const next=text.replace(/^wait[, ]+(?:first[, ]+)?/i,'');
+        const candidate=NLU.classify(NLU.normalize(next,settings.wakeWord),{});
+        if(candidate.confidence>=NLU.FAST_PATH_CONFIDENCE && candidate.intent!=='CONVERSATION' && candidate.intent!==ctx.pending.intent && !NLU.parseWhen(next)) {
+          stack.push({expires:Date.now()+30*60000,pending:structuredClone(ctx.pending)});
+          store.set('jarvis.dialogueStack',stack.slice(-5));ctx.pending=null;text=next;
+        }
+      }
+    }
+    if (ctx.pending?.intent === 'LANG_DAY') {
+      const pending=ctx.pending;
+      if (/^(?:tomorrow|yesterday)$/i.test(text.trim())) { text=pending.original.replace(/\bkal\b|कल/gi,text.trim().toLowerCase());ctx.pending=null; }
+      else if (/^(?:cancel|never mind)$/i.test(text.trim())) {ctx.pending=null;await deliver({text:'Cancelled.',noPersona:true},{intent:'CANCELLED'});return;}
+      else {await deliver({text:'Say “tomorrow”, “yesterday”, or “cancel” for the pending request.',noPersona:true},{intent:'CLARIFY'});return;}
+    }
+    let cmdText = text, knownTranslation = false;
+    if (typeof Understanding !== 'undefined') {
+      const understood = Understanding.understand(text, { nlu: NLU, context: ctx });
+      if (understood.clarification) {
+        if (understood.language.startsWith('hi') && understood.clarification.includes('kal')) ctx.pending={intent:'LANG_DAY',original:text};
+        await deliver({ text: understood.clarification, noPersona: true, noLocalize: true }, { intent: 'CLARIFY', confidence: 1 });
+        return;
+      }
+      const translated = Understanding.translateKnown(text);
+      if (translated.translated) {cmdText = translated.text;knownTranslation=true;}
+    }
+    const inLang = typeof Understanding !== 'undefined' && Understanding.language(text).startsWith('hi') ? 'hi' : Lang.detect(text);
     const spoken = source === 'voice' || source === 'wake';
     Lang.setTurn(spoken && settings.speechLang !== 'en' ? settings.speechLang : inLang);
     if (spoken && inLang !== 'en' && settings.speechLang !== 'en' && inLang !== settings.speechLang) log('warn', 'recogniser returned ' + Lang.NAMES[inLang] + ' script — replying in ' + Lang.NAMES[settings.speechLang]);
-    if (inLang !== 'en') {
+    if (inLang !== 'en' && !knownTranslation) {
       if (!llmReady()) { await deliver({ text: Lang.line('unsure', inLang) + ' (AI core offline — I can only understand English right now.)', noLocalize: true, intent: 'UNKNOWN' }, { intent: 'UNKNOWN' }); return; }
       setState('PROCESSING', 'Translating…');
       const en = await Lang.toEnglish(text);
@@ -3241,11 +3728,43 @@ async function handleUser(text, source) {
     // "no, that's wrong" right after JARVIS acted on a command: that command was misunderstood — remember it.
     if (!ctx.pending && ctx.lastCmd && Date.now() - ctx.lastCmd.t < 60e3 && /^(no|nope|wrong|not that)\b.*|^that'?s (wrong|not (it|what i (meant|asked|wanted)))\b|^i meant\b/i.test(cmdText.trim())) {
       Agent.recordMiss(ctx.lastCmd.text, 'corrected');
+      if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.feedback('correction', ctx.lastCmd.text);
+      const previousCommand = ctx.lastCmd.text;
       ctx.lastCmd = null;
       // "no, I meant open chrome" → run "open chrome"; a bare "no / that's wrong" → acknowledge and point to TEACH.
-      const rest = cmdText.trim().replace(/^(?:no|nope|wrong|not that|that'?s (?:wrong|not (?:it|what i (?:meant|asked|wanted))))\b[\s,.!—-]*/i, '').replace(/^i meant\b[\s,:]*/i, '').trim();
+      let rest = cmdText.trim().replace(/^(?:no|nope|wrong|not that|that'?s (?:wrong|not (?:it|what i (?:meant|asked|wanted))))\b[\s,.!—-]*/i, '').replace(/^i (?:meant|mean|am saying)\b[\s,:]*/i, '').trim();
+      const contrasted = rest.match(/^(.+?)\s+(?:not|instead of)\s+(.+?)[.!]?$/i);
+      if (contrasted && /^(?:open|launch|start|visit)\b/i.test(previousCommand)) {
+        const selected = contrasted[1].replace(/^(?:open|launch|start|visit)\s+/i, '');
+        const rejected = contrasted[2].replace(/^(?:open|launch|start|visit)\s+/i, '');
+        if (NLU.findApp(selected)?.k && NLU.findApp(selected)?.k === NLU.findApp(rejected)?.k) rest = contrasted[1].trim();
+      }
+      if (/^(?:open|launch|start|visit)\b/i.test(previousCommand) && !/^(?:open|launch|start|visit)\b/i.test(rest) && (NLU.findApp(rest) || NLU.findSite(rest))) rest = 'open ' + rest;
+      if (rest.length >= 3) {
+        const corrected = rest;
+        const epoch = store.get('jarvis.emergencyEpoch', 0);
+        const expires = Date.now() + 120000;
+        const isPending = () => Date.now() < expires && !store.get('jarvis.emergencyStopped', false) && store.get('jarvis.emergencyEpoch', 0) === epoch;
+        await deliver({
+          text: 'Understood. You meant **' + corrected + '**.',
+          noPersona: true,
+          isPending,
+          confirm: { yes: 'USE CORRECTION', no: 'CANCEL', onConfirm: async () => {
+            if (!isPending()) return;
+            await handleUser(corrected, 'text');
+            if (isPending()) jarvisSay({
+              text: 'Remember this meaning for **' + previousCommand + '**?',
+              noPersona: true,
+              isPending,
+              confirm: { yes: 'REMEMBER', no: 'JUST THIS TIME',
+                onConfirm: () => { if (isPending()) jarvisSay(Agent.teach(previousCommand, corrected, { correction: true })); },
+                onCancel: () => {} }
+            });
+          }, onCancel: () => {} }
+        }, { intent: 'LEARN_TEACH', confidence: 1 });
+        return;
+      }
       if (rest.length < 3) { await deliver({ text: 'Sorry about that — noted. Say **what didn’t you understand?** to teach me what that should do.', noPersona: true }, { intent: 'LEARN_TEACH', confidence: 1 }); return; }
-      cmdText = rest;
     }
     // "how did you understand that?" — the inspector for the last turn, even with the setting off.
     if (/^(?:how did you (?:understand|interpret|read|get) (?:that|it|me)|show (?:me )?(?:your|the) reasoning|show (?:me )?how you understood(?: that| it| me)?|explain how you understood(?: that| it)?|inspect (?:that|my last (?:message|command)))[?.!]*$/i.test(cmdText.trim())) {
@@ -3310,6 +3829,10 @@ async function handleUser(text, source) {
     }
     // "open it" / "open that folder" / "open the second one" / "open number 3": the folder or file in focus.
     if (!ctx.pending && !(typeof Skills !== 'undefined' && (Skills.state.site || Skills.state.uip || Skills.state.viva || (typeof Student !== 'undefined' && Student.active())))) {
+      if (/^how (?:do|can|should) i (?:open|find) my (?:[\w -]+ )?(?:notes|documents|files)[?.!]*$/i.test(cmdText.trim())) {
+        await deliver({ text: 'Tell me the subject, for example “find my physics notes”. If several files match, say “open the second one” or choose another number.' }, { intent: 'CONVERSATION', confidence: 1 });
+        return;
+      }
       const target = openFocusTarget(cmdText);
       if (target) { await deliver(target.text ? { text: target.text } : await openFocusPath(target.path, target.file), { intent: 'OPEN_FOCUS', confidence: 1 }); return; }
     }
@@ -3335,6 +3858,18 @@ async function handleUser(text, source) {
     if (!ctx.pending && !answerOnly) {
       // A phrase you taught ("lecture time" → "mute and block distractions"): run the command it stands for,
       // through the same pipeline as if you had typed it.
+      const editAlias = /^edit learned command ["“](.+?)["”] to ["“](.+)["”][.!]?$/i.exec(cmdText);
+      if (editAlias) {
+        const updated = Agent.editAlias(editAlias[1], editAlias[2]);
+        await deliver({text:updated.text,noPersona:true},{intent:'LEARN_TEACH',confidence:1});
+        return;
+      }
+      const forget = /^forget (?:learned )?command ["“](.+)["”][.!]?$/i.exec(cmdText);
+      if (forget) {
+        const removed = Agent.forgetCommand(forget[1]);
+        await deliver({text:removed?'Forgot **'+forget[1]+'**.':'I couldn’t find a saved command with that name.',noPersona:true},{intent:'LEARN_TEACH',confidence:1});
+        return;
+      }
       const alias = Agent.aliasMatch(cmdText);
       if (alias) { log('info', 'taught phrase → "' + alias.command + '"'); cmdText = alias.command; }
       const learned = Agent.learnedMatch(cmdText);
@@ -3387,14 +3922,52 @@ async function handleUser(text, source) {
     if (p && p.intent === 'FLASH_END') { await deliver(nextFlashCard(), { intent: 'FLASH_REVIEW', confidence: 1 }); return; }
     if (p) { p = { confidence: .95, original: norm.original, fromPending: true, ...p }; }
     else { p = NLU.classify(norm, ctx); p.original = norm.original; }
+    if (p.args?.splitNotesRequest) {
+      await deliver({ text: 'Please send the notes command and the question separately so I can find the right file first.' }, p);
+      return;
+    }
+    const calendarQuestion = !p.fromPending && !answerOnly && /^(?:what(?:'s| is) on|show(?: me)?) (?:my|the) calendar(?: (today|tomorrow))?$/i.exec(norm.text);
+    if (calendarQuestion) {
+      const day = calendarQuestion[1] || 'today';
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      if (day === 'tomorrow') start.setDate(start.getDate() + 1);
+      const end = new Date(start);
+      end.setDate(start.getDate() + 1);
+      const data = await getJSON('/calendar/events?from=' + start.getTime() + '&to=' + end.getTime() + '&availability=1');
+      const events = Array.isArray(data.events) ? data.events.slice(0, 25) : null;
+      const entries = events?.map(event => {
+        const time = new Date(event.start).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+        return '- ' + time + ' · ' + String(event.title).replace(/[\r\n]/g, ' ');
+      });
+      const response = !events ? 'I couldn’t read your calendar. ' + (data.error || 'Check the connected calendar feed in Settings.')
+        : entries.length ? 'On your calendar ' + day + '\n\n' + entries.join('\n')
+        : data.incomplete ? 'The calendar feed is incomplete. I couldn’t verify your schedule for ' + day + '.'
+        : 'Your connected calendar shows no events ' + day + '.';
+      await deliver({text:response,noPersona:true},{intent:'CALENDAR_READ',confidence:1});
+      return;
+    }
+    if ((p.intent==='CONVERSATION'||p.confidence<NLU.FAST_PATH_CONFIDENCE) && /^(?:cancel|cancel (?:it|that)|never ?mind|forget it|stop|stop it|abort)[.!]?$/i.test(norm.text.trim())) {
+      const pendingRouting = typeof AdaptiveNLU !== 'undefined' && AdaptiveNLU.cancelPending();
+      await deliver({text:pendingRouting?'Cancelled.':'There’s nothing to cancel right now.',intent:'CANCELLED',noPersona:true},{intent:'CANCELLED',confidence:1});return;
+    }
+    if (turnTrace && !p.fromPending && NLU.capabilityQuestion(norm.text)) turnTrace.answerRoute = true;
+    if (typeof AdaptiveNLU !== 'undefined' && !answerOnly && !turnTrace?.answerRoute) {
+      const adaptive = await AdaptiveNLU.route(norm,p,turnTrace);
+      if (adaptive) { await deliver(adaptive,{intent:turnTrace?.intent||p.intent,confidence:turnTrace?.confidence||p.confidence,original:norm.original}); return; }
+    }
+    if (p.ambiguous && !p.fromPending && !turnTrace?.answerRoute) {
+      ctx.pending={intent:'CONFIRM_INTENT',p};
+      await deliver({text:'Several command interpretations match: '+p.candidates.map(c=>c.intent.toLowerCase().replace(/_/g,' ')).join(', ')+'. Should I interpret **“'+norm.original+'”** as **'+p.intent.toLowerCase().replace(/_/g,' ')+'**? Say yes or restate it.',suggestions:['Yes','No'],noPersona:true},p);return;
+    }
     // === NLUQ hook (additive; default disabled) ============================
     // When the rule engine was unsure (CONVERSATION or confidence < 0.85) and the
     // user has enabled "Qwen NLU assist" in Settings, ask the local Qwen model
     // to extract a structured intent. Qwen is constrained to a strict whitelist
     // and never invents a tool. If Qwen fails or its confidence is below the rule
     // engine's, the rule result is kept unchanged — existing behavior is preserved.
-    if (typeof NLUQ !== 'undefined' && NLUQ.enabled && !p.fromPending && llmReady()
-        && (p.intent === 'CONVERSATION' || p.confidence < 0.85)
+    if (typeof NLUQ !== 'undefined' && NLUQ.enabled && !p.fromPending && !turnTrace?.answerRoute && llmReady()
+        && (p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE)
         && !ctx.pending) {
       try {
         const q = await NLUQ.parse(norm, ctx, p);
@@ -3410,8 +3983,12 @@ async function handleUser(text, source) {
     // The decider (decider.js): direct tool, your local things, the local AI, or the web — from plain signals.
     const implicitSearch = p.intent === 'SEARCH_FILES' && !/\b(files?|folders?|documents?|notes?|directory)\b/i.test(norm.text);
     const sig = typeof Decider !== 'undefined' ? Decider.signals(norm.text, { intent: p.intent, confidence: p.confidence, implicitSearch }) : null;
-    const decision = sig ? Decider.decide(sig, { online: !!(settings.online && backend.online), aiReady: llmReady() }) : { route: 'LOCAL_AI', reason: '' };
+    const decision = sig ? Decider.decide(sig, { online: !!(settings.online && backend.online), aiReady: llmReady(), intentEvidence:typeof AdaptiveNLU!=='undefined'?AdaptiveNLU.evidence():{} }) : { route: 'LOCAL_AI', reason: '' };
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.reviewPolicy(p,decision);
     if (turnTrace) { turnTrace.decision = decision; turnTrace.signals = sig; }
+    if (decision.needsReview && p.intent==='CONVERSATION' && !p.fromPending && !turnTrace?.answerRoute && !answerOnly) {
+      await deliver({text:'Please clarify whether this is about your local files/apps, a web lookup, or an explanation. I’m not confident enough to choose the route.',noPersona:true},{intent:'CLARIFY_ROUTE',confidence:decision.confidence});return;
+    }
     // "find latest information about react": the file-search rule caught it, but it's a web question
     // The decision can take over from a weaker rule match: "find latest information about react" (caught by file
     // search) → web; "open the nearest atm" (caught by the generic "open the best web page") → Maps.
@@ -3419,10 +3996,10 @@ async function handleUser(text, source) {
 
     // "cancel" / "never mind" with nothing waiting for an answer: say so, instead of asking the AI to plan it (it once
     // planned "close the app jarvis").
-    if ((p.intent === 'CONVERSATION' || p.confidence < 0.85) && /^(?:cancel|cancel (?:it|that)|never ?mind|forget it|stop|stop it|abort)[.!]?$/i.test(norm.text.trim())) {
+    if ((p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE) && /^(?:cancel|cancel (?:it|that)|never ?mind|forget it|stop|stop it|abort)[.!]?$/i.test(norm.text.trim())) {
       await deliver({ text: 'There’s nothing to cancel right now.', intent: 'CANCELLED', noPersona: true }, { intent: 'CANCELLED', confidence: 1 }); return;
     }
-    const wantsLLM = p.intent === 'CONVERSATION' || p.confidence < 0.85;
+    const wantsLLM = !!turnTrace?.answerRoute || p.intent === 'CONVERSATION' || p.confidence < NLU.FAST_PATH_CONFIDENCE;
     // The rule matched a command that CHANGES something, but the request reads like a question about your own things
     // ("… the latest … in my project"): ask first instead of running it. Read-only commands still just run, and the
     // commands confirmGate already asks about aren't asked twice.
@@ -3436,8 +4013,7 @@ async function handleUser(text, source) {
     // execution here. Never execute a non-safe action on a low-confidence/conflicting route without confirmation.
     // actionConflict is handled above with a more specific message; CONFIRM_GATE already has its own approval flow.
     if (!wantsLLM && decision.needsReview && !decision.actionConflict && p.intent !== 'CONVERSATION'
-      && !p.fromPending && !CONFIRM_GATE[p.intent] && Agent.tierFor
-      && Agent.tierFor(p.intent, norm.text)[0] !== 'safe') {
+      && !p.fromPending && !CONFIRM_GATE[p.intent]) {
       ctx.pending = { intent: 'CONFIRM_INTENT', p };
       traceRoute('decision policy requires review → asked before execution');
       await deliver({
@@ -3449,7 +4025,7 @@ async function handleUser(text, source) {
     }
     // Medium confidence on something SPOKEN (the mic may have misheard): ask before acting, instead of guessing or
     // handing it to the AI. Never for questions, and not for "open <something unknown>" (that opens the best web page).
-    if (wantsLLM && spoken && p.intent !== 'CONVERSATION' && p.confidence >= CONFIRM_MIN && p.confidence < 0.85 && p.intent !== 'OPEN_APPLICATION'
+    if (wantsLLM && spoken && p.intent !== 'CONVERSATION' && p.confidence >= CONFIRM_MIN && p.confidence < NLU.FAST_PATH_CONFIDENCE && p.intent !== 'OPEN_APPLICATION'
       && !Agent.isQuestion(norm.text) && !/\?\s*$/.test(norm.text)) {
       ctx.pending = { intent: 'CONFIRM_INTENT', p };
       traceRoute('medium confidence → asked first');
@@ -3462,10 +4038,11 @@ async function handleUser(text, source) {
     if (!wantsLLM) {
       if (p.tool) { setState('EXECUTING', 'Running ' + p.tool + '…'); engine('core', true); }
       const pre = Agent.preSingle(p);          // before-state for the open/close check, requested in parallel
+      const undoBefore = typeof Undo !== 'undefined' ? Undo.size() : undefined;
       result = confirmGate(p, cmdText) || await executeTool(p, cmdText);
       engine('core', false);
       if (result && !result.askLLM) {
-        ctx.lastIntent = p.intent; ctx.lastCmd = result.confirm || ctx.pending || /\?\s*$/.test(String(result.text || '')) ? null : { text: cmdText, t: Date.now() }; Agent.watchSingle(p, pre);
+        ctx.lastIntent = p.intent; ctx.lastCmd = result.confirm || ctx.pending || /\?\s*$/.test(String(result.text || '')) ? null : { text: cmdText, t: Date.now() }; Agent.watchSingle(p, pre, result, undoBefore);
         // Pattern learning (Phase 2.9): record the intent + any app/site name.
         if (typeof Learn !== 'undefined') {
           try {
@@ -3483,8 +4060,8 @@ async function handleUser(text, source) {
     // An action the rules don't know ("set up my coding space: …"): plan it with the model, or fail safely.
     // It never goes to the chat model, which could claim it did something it didn't.
     // A request no rule understood — log it even when the AI is offline, so it can be taught later.
-    if (wantsLLM && !answerOnly && !result && Agent.wantsAction(norm.text)) Agent.recordMiss(cmdText, llmReady() ? 'planner' : 'not understood');
-    if (wantsLLM && !answerOnly && !result && llmReady() && Agent.wantsAction(norm.text)) {
+    if (wantsLLM && !answerOnly && !turnTrace?.answerRoute && !result && Agent.wantsAction(norm.text)) Agent.recordMiss(cmdText, llmReady() ? 'planner' : 'not understood');
+    if (wantsLLM && !answerOnly && !turnTrace?.answerRoute && !result && llmReady() && Agent.wantsAction(norm.text)) {
       const res = await Agent.plan(cmdText, performance.now() - tUnderstood);
       if (res) { traceRoute('AI planner (no rule matched an action)'); await deliver(res, { intent: res.intent || 'AGENT_RUN', confidence: 1 }); return; }
     }
@@ -3498,12 +4075,12 @@ async function handleUser(text, source) {
       result = { askLLM: 'The user asked: "' + cmdText + '". You (JARVIS) cannot install, update or uninstall software yourself, and must not claim you did. Say so in one short sentence, then give clear numbered steps for doing it on Windows — the official download page or the exact command to run (winget / npm / pip), and how to check it worked. Keep it short.', noHistory: true };
     }
     // "find / show / open the React docs": the page itself — the best match opens in your browser.
-    if (wantsLLM && !result && decision.route === 'WEB_OPEN') {
+    if (wantsLLM && !result && !turnTrace?.answerRoute && decision.route === 'WEB_OPEN') {
       traceRoute('open the best page');
       await deliver(await executeTool({ intent: 'OPEN_WEB', args: { query: decision.payload.query }, original: cmdText, text: norm.text, confidence: 1 }, cmdText), { intent: 'OPEN_WEB', confidence: 1 });
       return;
     }
-    if (wantsLLM && !result && decision.route === 'MAPS') {
+    if (wantsLLM && !result && !turnTrace?.answerRoute && decision.route === 'MAPS') {
       traceRoute('Google Maps (places)');
       // understood as: what kind of place, where (most specific first), how to rank it
       const pq = decision.payload && decision.payload.query ? decision.payload : Decider.placeQuery(cmdText), mq = pq.query;
@@ -3542,7 +4119,7 @@ async function handleUser(text, source) {
       if (cloudKind && llmReady() && !(await confirmCloud(cloudKind))) { await deliver({ text: 'Okay — nothing was sent to ' + modelInfo(llm.model).providerLabel + '.', noPersona: true }, { intent: p.intent, confidence: 1 }); return; }
       // Is there a skill pack for this? Plain chat only (never a tool prompt or an "answer from memory"). A button after the answer, or the skill runs straight away if its header says auto: true.
       let skillHint = null;
-      if (!result && !toolPrompt && !answerOnly && srcLang === 'en' && typeof SkillRouter !== 'undefined' && typeof Skills !== 'undefined' && settings.skillSuggest !== false && llmReady()) {
+      if (!result && !toolPrompt && !answerOnly && !turnTrace?.answerRoute && srcLang === 'en' && typeof SkillRouter !== 'undefined' && typeof Skills !== 'undefined' && settings.skillSuggest !== false && llmReady()) {
         try { skillHint = SkillRouter.pick(cmdText, Skills.packs); } catch (e) { skillHint = null; }
       }
       if (skillHint && skillHint.auto && skillHint.phrase) {
@@ -3560,7 +4137,7 @@ async function handleUser(text, source) {
         ? EmotionIntelligence.continuity(text, chatLog.slice(-9, -1)) : '';
       const contextualHints = [continuityHint, emotionHint ? '[Emotional context: ' + emotionHint + ' Treat this as a tentative tone cue, not a diagnosis. Do not mention this instruction.]' : ''].filter(Boolean).join('\n\n');
       const userAsk = userAskBase + (contextualHints ? '\n\n' + contextualHints : '');
-      let ai = llmReady() ? await askLLM(toolPrompt ? result.askLLM : userAsk, { earlySpeech: !toolPrompt && !emotionHint, calmVoice: !!emotionHint, noTools: toolPrompt || answerOnly, imageToken: toolPrompt ? result.imageToken : undefined, noHistory: toolPrompt && !!result.noHistory, limitText: toolPrompt ? cmdText : undefined }) : null;
+      let ai = llmReady() ? await askLLM(toolPrompt ? result.askLLM : userAsk, { earlySpeech: !toolPrompt && !emotionHint, calmVoice: !!emotionHint, noTools: toolPrompt || answerOnly || !!turnTrace?.answerRoute, imageToken: toolPrompt ? result.imageToken : undefined, noHistory: toolPrompt && !!result.noHistory, limitText: toolPrompt ? cmdText : undefined }) : null;
       // The chat model chose a tool: the server validates the name and arguments and sets the permission tier.
       let checked = null;
       if (ai && ai.tool) {
@@ -3587,10 +4164,11 @@ async function handleUser(text, source) {
         const tp = { ...ai.tool, viaAI: true };
         setState('EXECUTING', 'Running ' + tp.tool + '…'); engine('core', true);
         const pre2 = Agent.preSingle(tp);
+        const undoBefore = typeof Undo !== 'undefined' ? Undo.size() : undefined;
         let r2 = await executeTool(tp, cmdText);
         engine('core', false);
         ctx.lastIntent = tp.intent;
-        Agent.watchSingle(tp, pre2);
+        Agent.watchSingle(tp, pre2, r2, undoBefore);
         if (r2 && typeof r2.askLLM === 'string') {
           const ai2 = await askLLM(r2.askLLM, { noTools: true, imageToken: r2.imageToken, noHistory: !!r2.noHistory, limitText: cmdText });
           if (ai2 && ai2.delivered) idleState();
@@ -3624,15 +4202,21 @@ async function handleUser(text, source) {
     setState('ERROR');
     jarvisSay({ text: 'Sorry — something broke on my side: ' + String(err && err.message || err), intent: 'ERROR', noTTS: true });
   } finally {
+    if (typeof AdaptiveNLU !== 'undefined') AdaptiveNLU.finish(turnTrace);
     busy = false;
     if (!pumping && state !== 'LISTENING') idleState();
-    if (inputQueue.length) { const [t, s2] = inputQueue.shift(); setTimeout(() => handleUser(t, s2), 50); }
+    if (inputQueue.length) { const pending = inputQueue.shift(); setTimeout(() => handleUser(...pending), 50); }
+    else if (typeof Routines !== 'undefined') Routines.drain();
   }
 }
 
 /* ============ speech recognition ============ */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, wakeRec = null, wakeOn = false, awaitingCmd = false, micHeld = false, wakePaused = false;
+// Same-breath wake commands: the Windows listener can hear the command you said together with the wake word
+// ("hey Jarvis, open Chrome") — nativeCmdPending holds it until the window is back in front, and lastWakeCommit
+// is when the page's own collector last took a wake command (so both listeners never run the same sentence).
+let nativeCmdPending = '', lastWakeCommit = 0;
 let analyser = null, micStream = null, micActive = false;
 async function ensureAnalyser() {
   if (analyser) return;
@@ -3689,17 +4273,32 @@ const piecesOf = ev => Array.from(ev.results, r => ({ isFinal: r.isFinal,
   text: r.isFinal && r.length > 1 && typeof SpeechFix !== 'undefined' ? SpeechFix.pickAlternative(Array.from(r, a => a.transcript)) : (r[0] && r[0].transcript) || '' }));
 const showHeard = t => { liveTranscript.textContent = t; liveTranscript.classList.toggle('on', !!t); };
 let dictUtt = null, dictTick = 0, dictSource = 'voice';
+let dictOnText = null, dictationPreparing = false;
+function deliverDictation(text) {
+  const onText = dictOnText;
+  dictOnText = null;
+  if (onText) onText(text);
+  else if (text) { handleUser(text, dictSource); return; }
+  if (state === 'LISTENING') idleState();
+}
 // opts.source: 'voice' (mic button) or 'wake' (after "Jarvis" was heard in the background); opts.prompt: say
 // "Yes, sir?" first, then listen — the mic starts only after the prompt so JARVIS doesn't hear itself.
 async function startDictation(opts = {}) {
-  if (micHeld) return;
+  if (micHeld || dictationPreparing) return false;
+  dictOnText = opts.onText || null;
   if (wakeOn) { wakePaused = true; retireWakeRec(); }   // one recogniser at a time: the wake listener steps aside
   stopSpeaking();
   ensureAnalyser();
   dictSource = opts.source || 'voice';
   if (opts.prompt) { micHeld = true; sfx.wake(); const yes = Persona.say('wake'); setState('LISTENING', yes); await speak(yes); micHeld = false; }
-  if (settings.speechEngine === 'whisper') { await startOfflineDictation(false); return; }
-  if (!SR || navigator.onLine === false) { await startOfflineDictation(true); return; }
+  if (opts.whisper || settings.speechEngine === 'whisper' || !SR || navigator.onLine === false) {
+    dictationPreparing = true;
+    try { return await startOfflineDictation(!opts.whisper && settings.speechEngine !== 'whisper'); }
+    finally {
+      dictationPreparing = false;
+      if (!micHeld) deliverDictation('');
+    }
+  }
   try {
     rec = makeRec(true); micActive = true;
     dictUtt = Voice.createUtterance({ silenceMs: pauseMs(), maxMs: 30000, idleMs: 8000, isEcho,
@@ -3716,7 +4315,8 @@ async function startDictation(opts = {}) {
     micHeld = true; micBtn.classList.add('live');
     setState('LISTENING', 'Listening… I’ll answer when you pause (tap the mic to send now)'); engine('stt', true);
     clearInterval(dictTick); dictTick = setInterval(() => dictUtt && dictUtt.tick(), 150);
-  } catch (e) { log('err', 'speech failed to start: ' + e.message); micActive = false; micHeld = false; }
+    return true;
+  } catch (e) { log('err', 'speech failed to start: ' + e.message); micActive = false; micHeld = false; deliverDictation(''); return false; }
 }
 let offlineDictation = null, offlineDictationText = [], offlineDictationFinishing = false, offlineLastSpeech = 0, offlineFinishTimer = 0;
 async function startOfflineDictation(fallback = true) {
@@ -3739,8 +4339,9 @@ async function startOfflineDictation(fallback = true) {
       lang: (Lang.SPEECH[settings.speechLang] || 'en-IN').slice(0, 2), chunkSec: 25, silenceMs: pauseMs(),
       onActivity: t => { offlineLastSpeech = t; },
       onText: text => {
-        if (!offlineDictation) return;
+        if (!offlineDictation && !offlineDictationFinishing) return;
         offlineDictationText.push(text); showHeard(offlineDictationText.join(' '));
+        if (offlineDictationFinishing) return;
         clearTimeout(offlineFinishTimer); offlineFinishTimer = setTimeout(() => {
           if (Date.now() - offlineLastSpeech >= pauseMs()) finishOfflineDictation();
         }, pauseMs() + 100);
@@ -3750,6 +4351,7 @@ async function startOfflineDictation(fallback = true) {
     micHeld = true; micActive = true; micBtn.classList.add('live');
     setState('LISTENING', 'Offline Whisper is listening… tap the mic to send'); engine('stt', true);
     log('ok', 'offline Whisper dictation started' + (fallback ? ' after browser speech service was unavailable' : ' (browser speech recognition unavailable)'));
+    return true;
   } catch (e) {
     offlineDictation = null; micHeld = false; micActive = false; micBtn.classList.remove('live');
     if (fallback) voiceError('network');
@@ -3762,7 +4364,11 @@ function startOfflineFallback() {
   if (old) { old.onend = null; old.onerror = null; old.onresult = null; try { old.stop(); } catch (e) {} }
   clearInterval(dictTick); dictUtt = null; micHeld = false; micActive = false;
   micBtn.classList.remove('live'); showHeard(''); engine('stt', false); dropBoost();
-  startOfflineDictation(true);
+  dictationPreparing = true;
+  startOfflineDictation(true).finally(() => {
+    dictationPreparing = false;
+    if (!micHeld) deliverDictation('');
+  });
 }
 async function finishOfflineDictation() {
   if (!offlineDictation || offlineDictationFinishing) return;
@@ -3773,7 +4379,7 @@ async function finishOfflineDictation() {
   offlineDictationText = []; offlineDictationFinishing = false;
   micHeld = false; micActive = false; micBtn.classList.remove('live'); showHeard(''); engine('stt', false);
   if (wakeOn && wakePaused) { wakePaused = false; loopWake(); }
-  if (text) handleUser(text, dictSource); else if (state === 'LISTENING') idleState();
+  deliverDictation(text);
 }
 function finishDictation(t) {
   clearInterval(dictTick); dictUtt = null;
@@ -3782,8 +4388,7 @@ function finishDictation(t) {
   micHeld = false; micActive = false; micBtn.classList.remove('live'); showHeard(''); engine('stt', false);
   if (wakeOn && wakePaused) { wakePaused = false; loopWake(); }
   if (!wakeOn) dropBoost();   // release the microphone when nothing is listening
-  if (t) handleUser(t, dictSource);
-  else if (state === 'LISTENING') idleState();
+  deliverDictation(t);
 }
 // Tap again / let go of a held mic: send what was heard right away.
 function stopDictation() { if (offlineDictation) finishOfflineDictation(); else if (dictUtt) dictUtt.flush(); else if (rec) finishDictation(''); }
@@ -3841,12 +4446,12 @@ let wakeNetFails = 0, wakeUtt = null, wakeTick = 0;
 // One collector for the whole time the wake word is on: it survives recogniser restarts, so a sentence split by
 // a restart (or by pauses) still arrives whole.
 function makeWakeUtt() {
-  return Voice.createUtterance({ silenceMs: pauseMs(), maxMs: 30000, idleMs: 8000, wakeWords: Lang.wakeWords(settings.wakeWord), isEcho,
+  return Voice.createUtterance({ silenceMs: pauseMs(), fastMs: 900, maxMs: 30000, idleMs: 8000, wakeWords: Lang.wakeWords(settings.wakeWord), isEcho,
     onWake: hasCmd => { awaitingCmd = true; sfx.wake(); log('ok', hasCmd ? 'wake word + command' : 'wake word detected'); setState('LISTENING', 'Listening… I’ll answer when you pause'); },
     // Only if you said just "Jarvis" and then nothing for a moment: answer "Yes, sir?" (muted, so it isn't heard as a command).
     onPrompt: () => { const yes = Persona.say('wake'); setState('LISTENING', yes); speak(yes); },
     onProgress: showHeard,
-    onCommit: t => { awaitingCmd = false; showHeard(''); log('ok', 'heard: "' + t + '"'); handleUser(t, 'wake'); },
+    onCommit: t => { awaitingCmd = false; lastWakeCommit = Date.now(); showHeard(''); log('ok', 'heard: "' + t + '"'); handleUser(t, 'wake'); },
     onIdle: () => { awaitingCmd = false; showHeard(''); if (state === 'LISTENING') setState('LISTENING', 'Say "' + settings.wakeWord + '" to wake me'); },
     onDrop: () => { awaitingCmd = false; showHeard(''); } });
 }
@@ -3966,7 +4571,19 @@ let nativeWakeAt = 0;
 function wakePageBack() {
   if (!wakeOn) return;
   if (wakeHidden) { wakeHidden = false; wakeEndedAt = Date.now(); loopWake(); }
-  if (Date.now() - nativeWakeAt < 8000 && !micHeld) { nativeWakeAt = 0; startDictation({ source: 'wake', prompt: true }); }
+  if (Date.now() - nativeWakeAt < 8000 && !micHeld) {
+    nativeWakeAt = 0;
+    // The command was already said in one breath with the wake word ("hey jarvis, open chrome") —
+    // run it now instead of asking "Yes, sir?" and making you say it again.
+    if (nativeCmdPending) {
+      const cmd = nativeCmdPending; nativeCmdPending = '';
+      log('ok', 'took the command you said with the wake word: "' + cmd.slice(0, 60) + '"');
+      setState('LISTENING', 'Heard: "' + cmd + '"');
+      handleUser(cmd, 'wake');
+      return;
+    }
+    startDictation({ source: 'wake', prompt: true });
+  }
 }
 document.addEventListener('visibilitychange', () => {
   if (!wakeOn) return;
@@ -3978,6 +4595,68 @@ wakeBtn.addEventListener('click', () => { wakeOn ? stopWake() : startWake(); });
 if (!SR) { micBtn.classList.add('off'); if (!/win/i.test(navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || '')) wakeBtn.classList.add('off'); }
 
 /* ============ input / chips / shortcuts ============ */
+const immersiveToggle = $('#immersiveToggle');
+const immersivePanel = $('#immersivePanel');
+const immersivePanelContent = $('#immersivePanelContent');
+const immersivePlayerDock = $('#immersivePlayerDock');
+const immersivePlayer = $('#compactMedia');
+const immersivePlayerHome = document.createComment('compact media location');
+immersivePlayer.before(immersivePlayerHome);
+const immersiveViews = {
+  calendar: { title: 'Calendar', selector: '#todayCalendarSection' },
+  tasks: { title: 'Tasks', selector: '[data-pane="tasks"]' },
+  notes: { title: 'Notes', selector: '[data-pane="notes"]' },
+  workspaces: { title: 'Workspaces', selector: '[data-pane="workspaces"]' },
+  desktop: { title: 'Apps', selector: '[data-pane="desktop"]' },
+  media: { title: 'Media', selector: '[data-pane="media"]' },
+};
+const immersiveCloseCommand = /^(?:jarvis[, ]+)?(?:close|hide) (?:the )?(?:side )?panel[.!?]?$/i;
+let immersiveView;
+
+function focusImmersiveComposer() {
+  const composer = $('.controls').classList.contains('coding') ? $('#codeInput') : chatInput;
+  composer.focus({ preventScroll: true });
+}
+function closeImmersivePanel(returnFocus = false) {
+  if (!immersiveView) return false;
+  const { view, home } = immersiveView;
+  const wasFocused = immersivePanel.contains(document.activeElement);
+  home.replaceWith(view);
+  immersivePanel.hidden = true;
+  immersiveView = null;
+  if (returnFocus || wasFocused) focusImmersiveComposer();
+  return true;
+}
+function openImmersivePanel(name) {
+  if (immersiveView?.name === name) return;
+  closeImmersivePanel();
+  const { title, selector } = immersiveViews[name];
+  const view = $(selector), home = document.createComment('immersive view location');
+  view.before(home);
+  immersiveView = { name, view, home };
+  $('#immersivePanelTitle').textContent = title;
+  immersivePanelContent.append(view);
+  immersivePanelContent.scrollTop = 0;
+  immersivePanel.hidden = false;
+  if (name === 'calendar') $('#todayCalendar').dispatchEvent(new Event('jarvis:refresh-calendar'));
+}
+$('#immersivePanelClose').addEventListener('click', () => closeImmersivePanel(true));
+immersiveToggle.addEventListener('click', () => {
+  const active = document.body.classList.toggle('immersive');
+  immersiveToggle.setAttribute('aria-pressed', String(active));
+  immersiveToggle.textContent = active ? 'Show controls' : 'Hide controls';
+  immersiveToggle.title = active ? 'Return to the full dashboard' : 'Show only the reactor and conversation';
+  if (active) {
+    immersivePlayerDock.append(immersivePlayer);
+    immersivePlayerDock.hidden = false;
+    messages.scrollTop = messages.scrollHeight;
+  } else {
+    closeImmersivePanel();
+    immersivePlayerHome.after(immersivePlayer);
+    immersivePlayerDock.hidden = true;
+  }
+});
+
 function sendInput() { const v = chatInput.value; chatInput.value = ''; histIdx = -1; if (v.trim()) handleUser(v, 'text'); }
 sendBtn.addEventListener('click', sendInput);
 chatInput.addEventListener('keydown', e => {
@@ -3987,12 +4666,17 @@ chatInput.addEventListener('keydown', e => {
 });
 let spaceHeld = false;
 document.addEventListener('keydown', e => {
-  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  const focused = document.activeElement;
+  const typing = focused.matches('input, textarea, select, [contenteditable]');
   if (e.key === 'Escape') {
+    if (!$('#settingsDrawer').classList.contains('open') && closeImmersivePanel(true)) {
+      e.preventDefault();
+      return;
+    }
     stopEverything();
     closeDrawer(); document.body.classList.remove('show-left');
   } else if (e.key === '/' && !typing) { e.preventDefault(); chatInput.focus(); }
-  else if (e.code === 'Space' && !typing && !e.repeat && !spaceHeld && SR) {
+  else if (e.code === 'Space' && !typing && !focused.matches('button:not(#micBtn), a[href], [role="button"]') && !e.repeat && !spaceHeld && SR) {
     e.preventDefault();
     if (micHeld) { stopDictation(); return; }
     spaceHeld = true; pressStart = performance.now(); startDictation();
@@ -4038,7 +4722,197 @@ function switchTab(name) {
   if (name === 'chat') messages.scrollTop = messages.scrollHeight;
 }
 $$('.tab').forEach(t => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+
+function openDailyPane(name) {
+  if (document.body.classList.contains('immersive') && immersiveViews[name]) return openImmersivePanel(name);
+  switchTab(name);
+}
+async function regionalNews(city = settings.city, language = '') {
+  const base = { intent: 'REGIONAL_NEWS', noPersona: true, noLocalize: true };
+  if (!settings.online) return { ...base, text: 'Enable Online tools to get regional headlines.' };
+  if (!city) return { ...base, text: 'Set a Home City or say “Brief me on Bengaluru in Kannada”.' };
+  const news = await callTool('/news/regional', { city, language, online: true });
+  if (news.error) return { ...base, text: news.error };
+  if (!Array.isArray(news.headlines) || !news.headlines.length) return { ...base, text: 'No recent headlines from the regional feed for ' + (news.city || city) + '.' };
+  const formatDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
+  const rows = news.headlines.map(item => {
+    // Publisher headlines are plain text. Only the verified article URL becomes a link.
+    const title = item.title.replace(/[[\]*\x60]/g, '');
+    const url = item.url.replace(/\)/g, '%29');
+    return '- ' + title + ' · [' + item.source + '](' + url + ') · ' + formatDate.format(new Date(item.publishedAt)) + ' IST';
+  });
+  const speak = news.headlines.map(item => item.title.replace(/[.!?।]+$/, '') + '.').join(' ');
+  return { ...base, text: '**' + news.city + ' headlines (' + news.language + ')**\n' + rows.join('\n'), speak };
+}
+async function runDailyCommand(command) {
+  const base = { noPersona: true, noLocalize: true };
+  if (command.action === 'news') {
+    switchTab('chat');
+    return regionalNews(command.city, command.language);
+  }
+  if (command.action === 'resume' || command.action === 'checkpoint') {
+    const matches = savedWorkspaces.list().filter(item => item.name.toLocaleLowerCase() === command.name.trim().replace(/\s+/g, ' ').toLocaleLowerCase());
+    switchTab('chat');
+    let text = 'No workspace matches that name. Create one in Workspaces first.';
+    if (matches.length === 1) {
+      if (command.action === 'checkpoint') {
+        savedWorkspaces.checkpoint(matches[0], command.next, command.task); renderSavedWorkspaces();
+        text = 'Saved the workspace checkpoint.';
+      } else text = DailyFeatures.describeResume(await savedWorkspaces.resume(matches[0]));
+    }
+    if (matches.length > 1) text = 'More than one workspace uses that name. Open Workspaces to pick one.';
+    return { ...base, intent: 'WORKSPACE_RESUME', text };
+  }
+  if (command.action === 'workspaces') {
+    openDailyPane('workspaces');
+    return { ...base, intent: 'WORKSPACE_LIST', text: 'Opened your saved workspaces.' };
+  }
+  if (command.action === 'note') {
+    const saved = memAdd('note', command.text);
+    switchTab('chat');
+    return { ...base, intent: 'VOICE_NOTE', text: saved ? 'Saved to your Notes inbox.' : 'That note is already in your inbox.' };
+  }
+  $('#voiceNoteSearch').value = command.query || '';
+  $('#inboxDate').value = '';
+  if (window.AssistantPage) await window.AssistantPage.refreshInbox();
+  const count = renderVoiceNotes();
+  openDailyPane('notes');
+  return { ...base, intent: 'VOICE_NOTE', text: count ? 'Found ' + plural(count, 'note') + ' in your inbox.' : 'No notes match.' };
+}
+
+function renderVoiceNotes() {
+  const host = $('#voiceNoteList');
+  const notes = window.AssistantPage ? window.AssistantPage.inboxRows(memory) :
+    AssistantTools.inbox(memory, [], $('#voiceNoteSearch').value);
+  host.replaceChildren();
+  for (const [index, note] of notes.entries()) {
+    const row = document.createElement('article');
+    const text = document.createElement('p'); text.textContent = (index + 1) + '. ' + note.text;
+    const when = document.createElement('time');
+    if (note.at) {
+      const date = new Date(note.at);
+      if (!Number.isNaN(date.getTime())) { when.dateTime = date.toISOString(); when.textContent = note.source + ' · ' + date.toLocaleString(); }
+    }
+    row.append(text, when);
+    if (window.AssistantPage) row.append(window.AssistantPage.inboxActions(note));
+    if (note.source === 'Notes') {
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn'; remove.textContent = 'Remove';
+      remove.onclick = () => { memDel(note.id.slice(5)); $('#voiceNoteStatus').textContent = 'Note removed. Say “undo” to restore it.'; };
+      row.append(remove);
+    }
+    host.append(row);
+  }
+  if (!notes.length) host.textContent = $('#voiceNoteSearch').value ? 'No notes match.' : 'No saved notes yet.';
+  return notes.length;
+}
+$('#voiceNoteSearch').addEventListener('input', renderVoiceNotes);
+$('#voiceNoteForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const draft = $('#voiceNoteDraft');
+  if (!draft.value.trim()) { $('#voiceNoteStatus').textContent = 'Enter or dictate a note first.'; return; }
+  const saved = memAdd('note', draft.value);
+  $('#voiceNoteStatus').textContent = saved ? 'Note saved.' : 'That note is already in your inbox.';
+  if (saved) { draft.value = ''; $('#voiceNoteSearch').value = ''; renderVoiceNotes(); }
+});
+const noteRecord = $('#voiceNoteRecord');
+noteRecord.addEventListener('click', async () => {
+  const status = $('#voiceNoteStatus');
+  if (dictOnText && micHeld) { stopDictation(); return; }
+  if (micHeld || dictationPreparing) { status.textContent = 'Finish the current dictation first.'; return; }
+  noteRecord.disabled = true;
+  status.textContent = 'Opening the microphone…';
+  const started = await startDictation({
+    whisper: $('#voiceNoteWhisper').checked,
+    onText: text => {
+      const draft = $('#voiceNoteDraft');
+      if (text) draft.value = [draft.value, text].filter(Boolean).join(' ').slice(0, 500);
+      status.textContent = text ? 'Review the transcript, then save the note.' : 'No speech captured. Try again or type a note.';
+      noteRecord.textContent = 'Dictate note';
+    },
+  });
+  noteRecord.disabled = false;
+  if (started && dictOnText) {
+    status.textContent = 'Listening for a note…';
+    noteRecord.textContent = 'Finish dictation';
+  }
+});
+
+let workspaceEditId = '';
+const workspaceForm = $('#savedWorkspaceForm');
+const workspaceStatus = $('#savedWorkspaceStatus');
+const workspaceFields = {
+  name: $('#savedWorkspaceName'), project: $('#savedWorkspaceProject'),
+  notes: $('#savedWorkspaceNotes'), links: $('#savedWorkspaceLinks'),
+};
+function resetWorkspaceForm() {
+  workspaceEditId = '';
+  workspaceForm.reset();
+  $('#savedWorkspaceCancel').hidden = true;
+}
+$('#savedWorkspaceCancel').addEventListener('click', () => { resetWorkspaceForm(); workspaceStatus.textContent = ''; });
+workspaceForm.addEventListener('submit', event => {
+  event.preventDefault();
+  try {
+    const values = Object.fromEntries(Object.entries(workspaceFields).map(([key, input]) => [key, input.value]));
+    const entry = savedWorkspaces.save(values, workspaceEditId);
+    resetWorkspaceForm(); renderSavedWorkspaces();
+    workspaceStatus.textContent = 'Saved ' + entry.name + '.';
+  } catch (error) { workspaceStatus.textContent = error.message; }
+});
+function renderSavedWorkspaces() {
+  const host = $('#savedWorkspaceList');
+  host.replaceChildren();
+  const entries = savedWorkspaces.list();
+  for (const entry of entries) {
+    const row = document.createElement('article');
+    const title = document.createElement('h3'); title.textContent = entry.name;
+    const info = document.createElement('p');
+    info.textContent = [entry.project, plural(entry.notes.length, 'note'), plural(entry.links.length, 'link')].filter(Boolean).join(' · ');
+    const actions = document.createElement('div'); actions.className = 'daily-actions';
+    const addAction = (label, fn) => {
+      const button = document.createElement('button'); button.className = 'btn'; button.type = 'button'; button.textContent = label; button.onclick = fn;
+      actions.append(button);
+      return button;
+    };
+    addAction('Resume', async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      workspaceStatus.textContent = 'Opening ' + entry.name + '…';
+      try { workspaceStatus.textContent = DailyFeatures.describeResume(await savedWorkspaces.resume(entry)); }
+      finally { button.disabled = false; }
+    });
+    addAction('Edit', () => {
+      workspaceEditId = entry.id;
+      for (const [key, input] of Object.entries(workspaceFields)) input.value = Array.isArray(entry[key]) ? entry[key].join('\n') : entry[key];
+      $('#savedWorkspaceCancel').hidden = false;
+      workspaceFields.name.focus();
+    });
+    const taskLabel = document.createElement('label'); taskLabel.textContent = 'Current task ';
+    const task = document.createElement('input'); task.maxLength = 150; task.value = entry.checkpoint?.task || '';
+    taskLabel.append(task);
+    const checkpoint = document.createElement('label'); checkpoint.textContent = 'Next step ';
+    const handoff = document.createElement('input'); handoff.maxLength = 500; handoff.value = entry.checkpoint?.next || '';
+    checkpoint.append(handoff);
+    addAction('Save checkpoint', () => {
+      try {
+        savedWorkspaces.checkpoint(entry, handoff.value, task.value); renderSavedWorkspaces();
+        workspaceStatus.textContent = 'Checkpoint saved.';
+      } catch (error) { workspaceStatus.textContent = error.message; }
+    });
+    addAction('Remove', () => {
+      if (!confirm('Remove the saved workspace “' + entry.name + '”?')) return;
+      savedWorkspaces.remove(entry);
+      if (workspaceEditId === entry.id) resetWorkspaceForm();
+      renderSavedWorkspaces();
+      workspaceStatus.textContent = 'Workspace removed.';
+    });
+    row.append(title, info, taskLabel, checkpoint, actions); host.append(row);
+  }
+  if (!entries.length) host.textContent = 'No saved workspaces yet.';
+}
+renderSavedWorkspaces();
 function renderMemory() {
+  renderVoiceNotes();
   memoryList.innerHTML = '';
   $('#memCount').textContent = memory.length;
   if (!memory.length) { memoryList.innerHTML = '<div class="tempty">I do not know anything about you yet.<br>Try "my name is …" or "remember that my exam is on the 12th".</div>'; return; }
@@ -4333,6 +5207,40 @@ function srWatch(node) {
 }
 new MutationObserver(muts => { if (!srReady) return; for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('msg') && n.classList.contains('jarvis')) srWatch(n); }).observe(messages, { childList: true });
 bindSwitch('#ttsToggle', 'tts', v => { if (!v) stopSpeaking(); loadVoices(); });
+function syncEmotionSettings() {
+  bindSwitchState('#emotionModeToggle', 'emotionMode');
+  for (const id of ['emotionTone', 'emotionPace', 'emotionLanguage']) $('#' + id).disabled = !settings.emotionMode;
+  $('#emotionVoicePreview').disabled = !settings.emotionMode;
+  const note = $('#emotionVoiceNote');
+  note.textContent = settings.emotionMode ? 'Expressive speech can take longer. Say “turn off Emotion Mode” to switch back.' : '';
+  if (settings.emotionMode) fetch(API + '/emotion-voice/status', { cache: 'no-store' })
+    .then(response => response.json()).then(status => {
+      if (settings.emotionMode && !status.available) note.textContent = 'Local Rumik is unavailable here. Replies use the standard voice.';
+    }).catch(() => {});
+}
+function setEmotionMode(enabled) {
+  if (settings.emotionMode !== enabled) { emotionModeVersion++; stopSpeaking(); }
+  settings.emotionMode = enabled;
+  saveSettings();
+  syncEmotionSettings();
+}
+$('#emotionModeToggle').addEventListener('click', () => { setEmotionMode(!settings.emotionMode); sfx.key(); });
+$('#emotionVoicePreview').addEventListener('click', async () => {
+  if (!settings.emotionMode) return;
+  if (!settings.tts) return toast('Turn on Speak replies to test Emotion Mode.');
+  if (busy || speechQueue.active || isSpeakingNow()) return toast('Wait for the current reply or press Stop.');
+  const samples = { hi: 'नमस्ते! आपकी कक्षा नौ बजे शुरू होगी।', te: 'నమస్కారం! మీ తరగతి తొమ్మిది గంటలకు మొదలవుతుంది.',
+    ta: 'வணக்கம்! உங்கள் வகுப்பு ஒன்பது மணிக்குத் தொடங்கும்.', kn: 'ನಮಸ್ಕಾರ! ನಿಮ್ಮ ತರಗತಿ ಒಂಬತ್ತು ಗಂಟೆಗೆ ಶುರುವಾಗುತ್ತದೆ.' };
+  const prior = state;
+  await speak(samples[settings.emotionLanguage] || 'Good morning! Your class starts at nine. Take your maths notebook.');
+  if (state === 'SPEAKING' && !pumping && !busy) setState(prior);
+});
+for (const id of ['emotionTone', 'emotionPace', 'emotionLanguage']) {
+  const select = $('#' + id);
+  select.value = settings[id];
+  select.addEventListener('change', () => { settings[id] = select.value; saveSettings(); });
+}
+syncEmotionSettings();
 bindSwitch('#soundToggle', 'sound');
 bindSwitch('#attendancePromptToggle', 'attendancePrompt');
 { const sel = $('#attendanceMinSel'); if (sel) { sel.value = String(attMin()); sel.addEventListener('change', () => { settings.attendanceMin = +sel.value; saveSettings(); renderTasks(); toast('Attendance target: ' + attMin() + '%'); }); } }
@@ -4350,6 +5258,11 @@ async function updateHotkeyNote() {
 }
 $('#settingsBtn').addEventListener('click', updateHotkeyNote);
 bindSwitch('#alertsToggle', 'alerts', v => log('info', 'smart alerts ' + (v ? 'on' : 'off')));
+const initiativeSelect = $('#initiativeMode');
+if (initiativeSelect) {
+  initiativeSelect.value = settings.initiative || 'requested';
+  initiativeSelect.addEventListener('change', () => { settings.initiative = initiativeSelect.value; saveSettings(); });
+}
 if (settings.skillSuggest === undefined) { settings.skillSuggest = true; }
 bindSwitch('#skillSuggestToggle', 'skillSuggest');
 if (settings.speakWhileWriting === undefined) settings.speakWhileWriting = true;
@@ -4358,6 +5271,7 @@ if (settings.chatArchive === undefined) settings.chatArchive = true;
 bindSwitch('#chatArchiveToggle', 'chatArchive');
 setTimeout(() => { if (typeof Extras !== 'undefined') Extras.archiveBackfill(chatLog); }, 6000);
 // the STOP button shows while JARVIS is speaking or writing
+$('#revisionTakeover').addEventListener('click', () => handleUser('take over the revision sheet', 'text'));
 { const stopBtn = $('#stopBtn'); stopBtn.addEventListener('click', () => { stopEverything(); stopBtn.hidden = true; });
   setInterval(() => { stopBtn.hidden = !(isSpeakingNow() || speechQueue.active || llmAbort); }, 250); }
 // camera watchers (watch-page.js): off until you switch them on; the switch stays as you left it
@@ -4543,7 +5457,7 @@ $('#addressSelect').addEventListener('change', e => {
 $('#lenSelect').value = settings.responseLen;
 $('#lenSelect').addEventListener('change', e => { settings.responseLen = e.target.value; saveSettings(); });
 $('#cityInput').value = settings.city;
-$('#cityInput').addEventListener('change', e => { settings.city = e.target.value.trim(); saveSettings(); });
+$('#cityInput').addEventListener('change', e => { settings.city = e.target.value.trim(); saveSettings(); renderRadio(); });
 $('#focusMin').value = settings.focusMin; $('#breakMin').value = settings.breakMin;
 $('#focusMin').addEventListener('change', e => { settings.focusMin = clamp(+e.target.value || 25, 5, 120); e.target.value = settings.focusMin; saveSettings(); });
 $('#breakMin').addEventListener('change', e => { settings.breakMin = clamp(+e.target.value || 5, 1, 60); e.target.value = settings.breakMin; saveSettings(); });

@@ -1,6 +1,6 @@
 'use strict';
 
-const assert = require('node:assert/strict');
+const assert = require('./lib/assertions')('phonehub-notifications');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createPhoneHubNotifications } = require('../phonehub-notifications');
@@ -13,10 +13,10 @@ const first = feed.publish({ type: 'reminder', title: '  Assignment due ', body:
 assert.equal(liveEvent.id, first.id, 'subscribers receive published events immediately');
 unsubscribe();
 liveEvent = null;
-feed.publish({ title: 'After unsubscribe', body: 'Must not reach listener' });
+const afterUnsubscribe = feed.publish({ title: 'After unsubscribe', body: 'Must not reach listener' });
 assert.equal(liveEvent, null);
 assert.equal(first.title, 'Assignment due');
-assert.equal(feed.list()[0].id, first.id);
+assert.deepEqual(feed.list().map(item => item.id), [afterUnsubscribe.id, first.id], 'feed lists newest first');
 assert.equal(feed.publish({ title: '', body: 'No title' }), null);
 assert.equal(feed.publish({ title: 'No body', body: '   ' }), null);
 feed.publish({ type: 'deadline', title: 'Deadline', body: 'Project submission' });
@@ -37,4 +37,4 @@ const scheduler = fs.readFileSync(path.join(__dirname, '..', 'scheduler.js'), 'u
 assert.match(server, /getNotifications: async \(\) => phoneHubNotifications\.list\(50\)/);
 assert.match(scheduler, /app\.locals\.phoneHubNotify\(\{ type: ev\.type, title, body/);
 assert.match(scheduler, /title: 'JARVIS trigger', body: label/);
-console.log('phonehub-notifications: bounded queue and scheduler integration cases defined');
+assert.report();

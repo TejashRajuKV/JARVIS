@@ -124,7 +124,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     r = Life.recurTick(Date.now());
     check('recurring: the tick logs it once, dated this month, marked "(monthly)", with one chat line', store.d['jarvis.expenses'].length === 1 && store.d['jarvis.expenses'][0].amount === 199 && /monthly/.test(store.d['jarvis.expenses'][0].note) && r && /Logged your monthly expense/.test(r.text), [store.d['jarvis.expenses'], r && r.text]);
     check('recurring: a second tick the same month logs nothing more', Life.recurTick(Date.now()) === null && store.d['jarvis.expenses'].length === 1);
-    check('recurring: next month it is logged again', (() => { const n = new Date(); const next = new Date(n.getFullYear(), n.getMonth() + 1, Math.min(n.getDate(), 28), 10).getTime(); const rr = Life.recurTick(next); return rr && store.d['jarvis.expenses'].length === 2; })());
+    check('recurring: next month it is logged again', (() => {
+      const current = new Date();
+      const lastDay = new Date(current.getFullYear(), current.getMonth() + 2, 0).getDate();
+      const next = new Date(current.getFullYear(), current.getMonth() + 1, Math.min(rc[0].day, lastDay), 10).getTime();
+      const result = Life.recurTick(next);
+      return result && store.d['jarvis.expenses'].length === 2;
+    })());
     r = await S('show my recurring expenses'); check('recurring: the list shows the item and the monthly total', /netflix/.test(r.text) && /₹199 a month/.test(r.text), r.text);
     r = await S('pay 5000 for rent every month on the 1st'); const rent = store.d['jarvis.recurring'].find(x => x.note === 'rent');
     check('recurring: a day earlier in the month than today is not back-dated — the first entry is next month\'s', today === 1 ? rent.last === '' : /next month/.test(r.text) && rent.last !== '', [rent, r.text]);
