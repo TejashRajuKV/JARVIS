@@ -182,6 +182,29 @@ The review matched all 115 documented IDs to the inventory and verified that all
 
 ### Language comparison
 
+#### Pilot on five JARVIS workflows
+
+Run `node scripts/compare-intents.js --pilot` from the repository root. Pass a writable JSON path after `--pilot` to save each phrase, its expected intent, and all four predictions. The pilot uses 44 authored training phrases and 20 held-out phrases grouped into 10 scenarios covering Google Forms, local notes, screen reading, room watch, and reminders. Each phrase is classified independently. The fixtures include typos, spoken times written as text, questions, and negation. They contain no recorded speech or personal activity logs.
+
+| Approach | Correct | Wrong | Deferred | Wrong action predictions |
+|---|---:|---:|---:|---:|
+| Current classifier | 10 | 10 | 0 | 3 |
+| Word and phrase matching | 2 | 1 | 17 | 1 |
+| Word and phrase Naive Bayes | 13 | 3 | 4 | 3 |
+| Word, phrase, and character Naive Bayes | 11 | 8 | 1 | 8 |
+
+Wrong action predictions are a subset of wrong predictions. A deferred prediction is an abstention. The current classifier's `CONVERSATION` label counts as a prediction on this pilot. In this sample it mistook “could you dig up my exam notes” for a deadline query. It also predicted screen reading for “how do I read what's on my screen with a screen reader?” and “please don't read what's on the screen.” These are classifier results. Neither learned model runs in the app.
+
+The existing isolated chat check passed 63 assertions, including showing matching notes, opening the selected path after “use the second one,” and retrying a study reminder without creating a duplicate. This check uses a simulated voice command and intercepts the file-open call. The pilot itself measures intent classification. It provides no evidence about physical microphone recognition or live desktop, camera, or form outcomes.
+
+The separate Windows desktop check (`node tests/desktop-automation.test.js`) failed during this pass. On the first run Windows accepted a click on the fixture website, but the page stayed on “Waiting.” On an isolated retry, the second test window failed to appear. The desktop outcome remains unverified.
+
+#### Reliability follow-up
+
+After the routing changes, the current classifier scored 15/20 on the same pilot with zero wrong action predictions. Five commands still fell into conversation. This is a regression check on phrases used to guide the fixes. The fixed routing suite passed 21/21. A screen-reading denial is checked before action handlers run, and a screen-reading help question goes to the tool-free answer path. The spoken denial check uses synthetic transcripts.
+
+The isolated desktop suite passed 23/23 on the final run, including verification that the fixture browser showed the expected label after the click. An earlier run reproduced the intermittent Windows accessibility failure. The expected label never appeared, and the action returned `verified: false` without repeating the click. The suite also checks that an inspection started before emergency stop cannot issue a new snapshot after resume.
+
 The local comparison used 205 existing development phrases after excluding 61 exact training overlaps. The current rules got 197 right, made zero confident wrong predictions and deferred eight. Word and phrase matching got 12 right, one wrong and deferred 192. A small Naive Bayes classifier got 29 right, nine wrong and deferred 167. Fixed routing regressions passed 16/16. The rule engine remains active. Text results do not measure task completion or microphone accuracy.
 
 A pilot on weather and volume intents used 120 training examples and 49 test examples from the published MASSIVE 1.0 English splits after excluding exact overlaps. Rules scored 29 correct, 3 wrong, 17 deferred. Example matching scored 16 correct, 0 wrong, 33 deferred. Naive Bayes scored 38 correct, 3 wrong, 8 deferred. The pilot covers three intents. The browser fixture follows the WebLINX pattern of binding an instruction to an observed page and target before scoring the action. Public WebLINX sample rows were reviewed for that structure. The browser checks use disposable local fixtures. [MASSIVE source and license](https://github.com/alexa/massive) · [SLURP English source](https://aclanthology.org/2020.emnlp-main.588/) · [WebLINX](https://mcgill-nlp.github.io/weblinx/)
