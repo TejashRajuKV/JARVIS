@@ -43,13 +43,19 @@ const SpeechFix = (() => {
   // Words JARVIS commands are made of: an alternative containing more of them is more likely what was meant.
   const VOCAB = /\b(frontend|backend|folder|folders|directory|file|files|calculator|project|website|ui|vs code|javascript|typescript|react|python|html|css|chrome|brightness|volume|create|open|close|make|build|design|list|count|show|find|remind|timer|screenshot|desktop|downloads|documents|drive)\b/gi;
   const score = t => (String(t || '').match(VOCAB) || []).length;
+  const hasNegation = text => /\b(?:don['’]?t|do not|never|not|cannot|can['’]?t)\b/i.test(text);
   // alts: transcripts of one result, best first (as the recogniser ranks them). Keep the first unless another
   // one, once fixed, clearly matches more JARVIS words.
   function pickAlternative(alts) {
     const list = (alts || []).filter(a => typeof a === 'string' && a.trim());
     if (list.length < 2) return list[0] || '';
     let best = list[0], bestScore = score(fix(list[0]));
-    for (const a of list.slice(1)) { const sc = score(fix(a)); if (sc > bestScore) { best = a; bestScore = sc; } }
+    const negated = hasNegation(best);
+    for (const alternative of list.slice(1)) {
+      if (hasNegation(alternative) !== negated) continue;
+      const candidateScore = score(fix(alternative));
+      if (candidateScore > bestScore) { best = alternative; bestScore = candidateScore; }
+    }
     return best;
   }
   /* ---------- your own names, matched by SOUND ----------

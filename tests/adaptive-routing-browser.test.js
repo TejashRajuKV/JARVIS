@@ -47,13 +47,17 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       await handleUser('Can this laptop set the volume to 30?','text');
       const capability=request;
       request=null;
+      await handleUser("How do I read what's on my screen with a screen reader?",'text');
+      const screenHelp=request;
+      request=null;
       settings.online=false;
       await handleUser('Who is the current prime minister of India?','text');
-      return {general,capability,currentUsedModel:!!request,reply};
+      return {general,capability,screenHelp,currentUsedModel:!!request,reply};
     } finally { window.fetch=originalFetch;askLLM=originalAnswer;deliver=originalDeliver; }
   })()`);
   a.equal(answer.general?.noTools,true,'a router timeout reaches the tool-free answer engine through chat');
   a.equal(answer.capability?.noTools,true,'a capability question with a numeric value does not become a device action');
+  a.equal(answer.screenHelp?.noTools,true,'screen-reading help does not capture the screen');
   a.ok(!answer.currentUsedModel&&answer.reply?.includes('Online tools** is off'),'fresh question with online access off: '+JSON.stringify(answer));
   const cancellation = await evaluate(`(async()=>{
     const previous=ctx.focus.lastAction, count=timers.length, watcher=Agent.watchSingle;
@@ -61,10 +65,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
     Agent.watchSingle=(...args)=>{receipts++;return watcher(...args);};
     try {
       await handleUser("don't set a timer for 5 minutes",'text');
-      return {sameAction:ctx.focus.lastAction===previous, sameTimers:timers.length===count, receipts};
+      await handleUser("Jarvis, please don't read what's on the screen",'voice');
+      let approval=null;
+      pendingApproval = value => { approval = value; };
+      await handleUser("please don't read that window",'voice');
+      return {sameAction:ctx.focus.lastAction===previous, sameTimers:timers.length===count, receipts, approval};
     } finally { Agent.watchSingle=watcher; }
   })()`);
-  a.deepEqual(cancellation,{sameAction:true,sameTimers:true,receipts:0},'negation leaves the last action, timers and receipts alone');
+  a.deepEqual(cancellation,{sameAction:true,sameTimers:true,receipts:0,approval:false},'negation leaves actions and receipts alone and rejects a pending approval');
   const form = await evaluate(`(async()=>{
     const oldCall=callTool, oldGet=getJSON, oldSay=jarvisSay;
     const events=[];

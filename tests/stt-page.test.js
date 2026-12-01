@@ -61,6 +61,30 @@ const tone = t => 0.4 * Math.sin(2 * Math.PI * 220 * t);
   const c4 = mkCtx(), h4 = await Stt.start({ chunkSec: 3, getStream: async () => mkStream(), ctxFactory: () => c4, send: async () => { throw new Error('network down'); }, onText: () => {}, onError: () => {} });
   feed(c4, 4, tone); await new Promise(r => setTimeout(r, 30)); check('a sender that throws does not break the recorder', (await h4.stop(2000)) === undefined);
   const hs = await Stt.start({ chunkSec: 3, getStream: async () => mkStream(), ctxFactory: mkCtx, send: async () => new Promise(() => {}), onText: () => {} }); const t0 = Date.now(); await hs.stop(60); check('stop: never waits longer than waitMs for a server that does not answer', Date.now() - t0 < 1000);
+  const commandContext = mkCtx(), commandErrors = [], commandText = [];
+  let commandChunks = 0;
+  const command = await Stt.start({
+    failFast: true, chunkSec: 3, getStream: async () => mkStream(), ctxFactory: () => commandContext,
+    send: async () => ++commandChunks === 1 ? { error:'Lost command audio' } : { text:'open the file' },
+    onError: error => commandErrors.push(error), onText: value => commandText.push(value),
+  });
+  feed(commandContext, 8, tone);
+  await command.stop();
+  check('command mode: reports the first lost chunk and drops later chunks',
+    commandErrors[0] === 'Lost command audio' && commandChunks === 1 && commandText.length === 0);
+  const slowContext = mkCtx();
+  let resolveLate;
+  const slow = await Stt.start({
+    failFast: true, getStream: async () => mkStream(), ctxFactory: () => slowContext,
+    send: () => new Promise(resolve => { resolveLate = resolve; }),
+    onError: error => commandErrors.push(error), onText: value => commandText.push(value),
+  });
+  feed(slowContext, 1, tone);
+  await slow.stop(20);
+  resolveLate({ text:'late command' });
+  await new Promise(resolve => setImmediate(resolve));
+  check('command mode: timeout reports failure and ignores a late response',
+    commandErrors[1] === 'Transcription timed out.' && commandText.length === 0);
   let threw = false; try { await Stt.start({ getStream: async () => { throw new Error('Permission denied'); }, ctxFactory: mkCtx }); } catch (er) { threw = /Permission denied/.test(er.message); } check('start: a microphone that cannot be opened throws so the caller can say so', threw);
 
   console.log(`stt-page: ${total - fail}/${total}`);

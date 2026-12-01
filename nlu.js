@@ -883,10 +883,12 @@ const NLU = (() => {
     }).join(' ');
     return changed ? out : null;
   }
-  const capabilityQuestion = text => /^(?:can|could|does|do|is|are) (?:this|my|the|your) (?:laptop|computer|pc|device)\b/i.test(text);
+  const capabilityQuestion = text => /^(?:can|could|does|do|is|are) (?:this|my|the|your) (?:laptop|computer|pc|device)\b|^(?:how (?:do|can|should|would) i|how to)\b.*\b(?:screen|window|display)\b/i.test(text);
   const matchGoogleForm = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:fill(?:\s+(?:out|in))?|finish|complete|inspect|read|help (?:me )?(?:fill(?: out)?|complete))\s+(?:the |this |my |a )?google\s+form(?:\s+tab)?|there(?:'s| is)\s+(?:a |the )?google\s+form(?:\s+tab)?[,.]?\s+(?:please\s+)?(?:fill(?:\s+out)?|complete|finish)\s+(?:it|that|the form))(?:\s+(https:\/\/\S+))?[.!?]*$/i.exec(String(text).trim());
   const matchRoomStart = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:watch|guard|monitor|keep an eye on)\s+(?:my|the)\s+room|(?:start|begin)\s+(?:the\s+)?room\s+(?:watch|guard)|room\s+watch\s+on)\s*[.!?]*$/i.test(text);
   function classify(norm, ctx) {
+    const negation = classifyNegation(norm);
+    if (negation) return negation;
     const browserForm=matchGoogleForm(norm.text);
     if (browserForm) return {intent:'GOOGLE_FORM', confidence:1, tool:null, args:{url:browserForm[1]}, text:norm.text};
     if (matchRoomStart(norm.text)) return {intent:'ROOM_WATCH', confidence:1, tool:null, args:{}, text:norm.text};
@@ -932,24 +934,24 @@ const NLU = (() => {
     if (/^(?:please )?(?:call|phone|ring) (?:me|my phone|my mobile|my cell)(?: now)?$/.test(s)) {
       return { intent: 'CALL_PHONE', confidence: .99, tool: 'calling', args: { message: 'JARVIS is calling because you asked it to.' }, text: s };
     }
-    // ---- Negation ----
+    return rankRules(norm, ctx);
+  }
+  function classifyNegation(norm) {
+    const s = norm.text;
     // "don't lock the screen" / "never open chrome" / "no, don't set a timer" must NOT do the thing (and not the opposite either: this used to turn
     // "don't open chrome" into "close chrome"). Only an action verb right after the negation counts, so "don't forget to…", "never mind" and
     // "don't shut down" (cancel the shutdown) keep their own rules. "stop opening X" means the same; "stop the music" is still a command.
     const NEG_VERB = 'open|launch|start|run|fire up|boot up|boot|pull up|bring up|load|close|quit|exit|kill|lock|mute|unmute|set|play|pause|take|delete|remove|turn|send|call|search|write|create|save|clear|change|increase|decrease|raise|lower|install|uninstall|download|upload|copy|move|rename|empty|format|wipe|reset|post|text|email|message|buy|order|book|pay|transfer|log out|sign out|switch|enable|disable|toggle|click|fill|inspect';
+    const directOnly = 'read|show|describe|explain|capture|record|watch|monitor|guard|keep an eye on|complete|finish|submit|begin|remind|dig up';
     const negLead = "(?:(?:no|nope|hey|oh|wait|please|i)[ ,]+)*";
-    const negMatch = s.match(new RegExp('^' + negLead + "(?:don['’]?t|do not|never)\\s+(?:please\\s+)?(?:(?:want to|wanna|need to|have to|like to)\\s+)?(" + NEG_VERB + ')\\b\\s*(.*)$', 'i'))
+    const negMatch = s.match(new RegExp('^' + negLead + "(?:don['’]?t|do not|never)\\s+(?:please\\s+)?(?:(?:want to|wanna|need to|have to|like to)\\s+)?(" + NEG_VERB + '|' + directOnly + ')\\b\\s*(.*)$', 'i'))
       || s.match(new RegExp('^' + negLead + '(?:stop|quit)\\s+(' + NEG_VERB.split('|').map(v => v.replace(/e$/, '') ).join('|') + ')ing\\b\\s*(.*)$', 'i'));
     if (negMatch) {
       const verb = negMatch[1].toLowerCase(), rest = negMatch[2].trim();
       if (!/^(shut ?down|restart|reboot|power off)\b/.test(verb + ' ' + rest))
         return { intent: 'NEGATED', confidence: .96, tool: null, args: { verb, rest }, text: s, _negated: true };
     }
-    let negated = false;
-    // Run the original classifier on the (possibly rewritten) text.
-    const result = rankRules(Object.assign({}, norm, { text: s }), ctx);
-    if (negated) result._negated = true;
-    return result;
+    return null;
   }
   function rankRules(norm, ctx) {
     const matches = R.filter(([,test]) => typeof test === 'function' ? test(norm.text) : (test.lastIndex=0,test.test(norm.text)));
@@ -1074,9 +1076,9 @@ const NLU = (() => {
     if (/^(?:open|launch|start|run|load|close|quit)(?: it up| up)?$/.test(s)) return { intent: 'ASK_WHAT', confidence: .95, tool: null, args: { verb: s.split(' ')[0] }, text: s };
     const documentSite = /^(?:open|pull up|bring up|show) (?:the |my )?([\w -]+\b(?:notes?|documents?|files?) (?:website|site))$/.exec(s);
     if (documentSite) return { intent: 'OPEN_WEB', confidence: .97, tool: 'openWeb', args: { query: documentSite[1] }, text: s };
-    const mixedNotes = /^(?:pull up|bring up|open|show|find|locate) (?:me )?my [\w -]{1,80} (?:notes?|documents?|files?)(?:,? (?:and|then|and then) |[,;] )(?:how|why|explain|what|who|where|when|can you explain)\b/.test(s);
+    const mixedNotes = /^(?:pull up|bring up|dig up|open|show|find|locate) (?:me )?my [\w -]{1,80} (?:notes?|documents?|files?)(?:,? (?:and|then|and then) |[,;] )(?:how|why|explain|what|who|where|when|can you explain)\b/.test(s);
     if (mixedNotes) return { intent: 'CONVERSATION', confidence: .5, tool: null, args: { splitNotesRequest: true }, text: s };
-    const localNotes = /^(?:pull up|bring up|open|show|find|locate) (?:me )?my ([\w -]{1,80}?) (?:notes?|documents?|files?)$/.exec(s);
+    const localNotes = /^(?:pull up|bring up|dig up|open|show|find|locate) (?:me )?my ([\w -]{1,80}?) (?:notes?|documents?|files?)$/.exec(s);
     if (localNotes && !/\b(?:website|online|web|site|and|then)\b/.test(localNotes[1]))
       return { intent: 'SEARCH_FILES', confidence: .97, tool: 'searchFiles', args: { localDocument: localNotes[1] }, text: s };
     // A document name may start with a command noun ("task-results.md", "weather.txt").
@@ -1335,5 +1337,5 @@ const NLU = (() => {
   }
 
   const TOOL_COUNT = new Set(R.map(r => r[3]).filter(Boolean)).size;
-  return { FAST_PATH_CONFIDENCE, capabilityQuestion, matchGoogleForm, matchRoomStart, tryCalc, inferFileNames, APPS, SITES, TOOL_COUNT, normalize, classify, romanLang, fromRoman, findApp, findSite, bareSiteName, bestResult, editorFolder, setInstalledApps, appByKey, parseWhen, parseDate, parseTimeOfDay, parseRepeat, convertUnits, stripWhen, dayIndex, suggest, lev, DAYS, parseCodeAsk, resolveCodeTool, CODE_ASK_TOOLS };
+  return { FAST_PATH_CONFIDENCE, capabilityQuestion, classifyNegation, matchGoogleForm, matchRoomStart, tryCalc, inferFileNames, APPS, SITES, TOOL_COUNT, normalize, classify, romanLang, fromRoman, findApp, findSite, bareSiteName, bestResult, editorFolder, setInstalledApps, appByKey, parseWhen, parseDate, parseTimeOfDay, parseRepeat, convertUnits, stripWhen, dayIndex, suggest, lev, DAYS, parseCodeAsk, resolveCodeTool, CODE_ASK_TOOLS };
 })();

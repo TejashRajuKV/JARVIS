@@ -3476,11 +3476,18 @@ async function handleUser(text, source, correctedTurn = false) {
     toast('Takeover requested. JARVIS will pause at a safe step.');
     return;
   }
+  const negation = NLU.classifyNegation(NLU.normalize(text, settings.wakeWord));
   if (busy && !pendingApproval) { inputQueue.push([text, source, correctedTurn]); toast('Queued: "' + text.slice(0, 40) + '"'); return; }
-  // A permission card (ALLOW/CANCEL) is still on screen: typed "yes"/"no" presses it. Anything else is a
-  // new request — the card stays up until it is answered or cancelled.
+  // A permission card stays open for a yes, no, or explicit denial.
   if (typeof pendingApproval === 'function' && pendingApproval) {
     const t = String(text).trim().replace(/[.!?]+$/, '');
+    if (negation) {
+      const reject = pendingApproval; pendingApproval = null;
+      addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text');
+      toast('Cancelled the pending approval.');
+      reject(false);
+      return;
+    }
     if (typeof APPROVAL_YES !== 'undefined' && APPROVAL_YES.test(t)) { const done = pendingApproval; pendingApproval = null; addMsg('user', text, { source: source || 'text' }); logChat('user', text, '', source || 'text'); toast('Approved — carrying on…'); done(true); return; }
     if (!(typeof APPROVAL_NO !== 'undefined' && APPROVAL_NO.test(t))) {
       // not an answer: it waits its turn (the running turn is paused on the card)
@@ -3500,12 +3507,9 @@ async function handleUser(text, source, correctedTurn = false) {
     log('info', 'input (' + (source || 'text') + '): "' + text + '"');
     setState('PROCESSING', 'Understanding…');
 
-    if (/^(?:no|nope|do not|don['’]?t|never|stop|quit|please|wait)\b/i.test(text)) {
-      const negation = NLU.classify(NLU.normalize(text, settings.wakeWord), ctx);
-      if (negation.intent === 'NEGATED') {
-        await deliver(await executeTool(negation, text), negation);
-        return;
-      }
+    if (negation) {
+      await deliver(await executeTool(negation, text), negation);
+      return;
     }
     let revision;
     if (!ctx.answerOnly && !ctx.pending) {
@@ -4260,8 +4264,9 @@ async function boostedTrack() {
 }
 function dropBoost() { if (!boost) return; try { boost.stream.getTracks().forEach(t => t.stop()); boost.ctx.close(); } catch (e) {} boost = null; }
 // Starts a recogniser on the boosted track when possible, the plain microphone otherwise.
-async function startRec(r) {
+async function startRec(r, isCurrent = () => true) {
   const track = await boostedTrack();
+  if (!isCurrent()) { if (!wakeOn && !micHeld) dropBoost(); return; }
   if (track) { try { r.start(track); return; } catch (e) { log('warn', 'recogniser refused the boosted audio — using the plain microphone'); } }
   r.start();
 }
@@ -4273,8 +4278,9 @@ const piecesOf = ev => Array.from(ev.results, r => ({ isFinal: r.isFinal,
   text: r.isFinal && r.length > 1 && typeof SpeechFix !== 'undefined' ? SpeechFix.pickAlternative(Array.from(r, a => a.transcript)) : (r[0] && r[0].transcript) || '' }));
 const showHeard = t => { liveTranscript.textContent = t; liveTranscript.classList.toggle('on', !!t); };
 let dictUtt = null, dictTick = 0, dictSource = 'voice';
-let dictOnText = null, dictationPreparing = false;
+let dictOnText = null, dictationPreparing = false, dictationEpoch = -1;
 function deliverDictation(text) {
+  if (dictationEpoch !== lastSafetyEpoch) text = '';
   const onText = dictOnText;
   dictOnText = null;
   if (onText) onText(text);
@@ -4285,6 +4291,7 @@ function deliverDictation(text) {
 // "Yes, sir?" first, then listen — the mic starts only after the prompt so JARVIS doesn't hear itself.
 async function startDictation(opts = {}) {
   if (micHeld || dictationPreparing) return false;
+  dictationEpoch = lastSafetyEpoch;
   dictOnText = opts.onText || null;
   if (wakeOn) { wakePaused = true; retireWakeRec(); }   // one recogniser at a time: the wake listener steps aside
   stopSpeaking();
@@ -4305,20 +4312,32 @@ async function startDictation(opts = {}) {
       onProgress: showHeard, onCommit: t => finishDictation(t), onIdle: () => finishDictation(''), onDrop: () => finishDictation('') });
     rec.onresult = ev => { if (dictUtt) dictUtt.update(piecesOf(ev)); };
     // Chrome ends continuous recognition now and then — carry on (keeping the words) until the sentence is done.
-    rec.onend = () => { if (dictUtt && micHeld && rec) { dictUtt.sessionEnded(); const r = rec; startRec(r).catch(() => finishDictation(dictUtt ? dictUtt.text : '')); } };
+    const current = rec;
+    const isCurrent = () => rec === current && micHeld;
+    const recoverStart = e => {
+      if (!isCurrent()) return;
+      log('warn', 'speech recognizer failed to start: ' + e.message);
+      if (e.name === 'NotAllowedError') { finishDictation(''); voiceError('not-allowed'); }
+      else startOfflineFallback();
+    };
+    rec.onend = () => {
+      if (!isCurrent() || !dictUtt) return;
+      dictUtt.sessionEnded();
+      startRec(current, isCurrent).catch(recoverStart);
+    };
     rec.onerror = ev => {
       if (ev.error === 'no-speech' || ev.error === 'aborted') return;
       if (ev.error === 'network') { startOfflineFallback(); return; }
       finishDictation(''); voiceError(ev.error);
     };
-    startRec(rec).catch(e => { log('err', 'speech failed to start: ' + e.message); finishDictation(''); });
     micHeld = true; micBtn.classList.add('live');
+    startRec(current, isCurrent).catch(recoverStart);
     setState('LISTENING', 'Listening… I’ll answer when you pause (tap the mic to send now)'); engine('stt', true);
     clearInterval(dictTick); dictTick = setInterval(() => dictUtt && dictUtt.tick(), 150);
     return true;
   } catch (e) { log('err', 'speech failed to start: ' + e.message); micActive = false; micHeld = false; deliverDictation(''); return false; }
 }
-let offlineDictation = null, offlineDictationText = [], offlineDictationFinishing = false, offlineLastSpeech = 0, offlineFinishTimer = 0;
+let offlineDictation = null, offlineDictationText = [], offlineDictationFinishing = false, offlineDictationFailed = false, offlineLastSpeech = 0, offlineFinishTimer = 0;
 async function startOfflineDictation(fallback = true) {
   if (micHeld) return;
   const sttStatus = typeof Stt === 'undefined' ? null : await Stt.status();
@@ -4334,9 +4353,9 @@ async function startOfflineDictation(fallback = true) {
   }
   stopSpeaking();
   try {
-    offlineDictationText = []; offlineDictationFinishing = false; offlineLastSpeech = Date.now();
+    offlineDictationText = []; offlineDictationFinishing = false; offlineDictationFailed = false; offlineLastSpeech = Date.now();
     offlineDictation = await Stt.start({
-      lang: (Lang.SPEECH[settings.speechLang] || 'en-IN').slice(0, 2), chunkSec: 25, silenceMs: pauseMs(),
+      lang: (Lang.SPEECH[settings.speechLang] || 'en-IN').slice(0, 2), chunkSec: 25, silenceMs: pauseMs(), failFast: true,
       onActivity: t => { offlineLastSpeech = t; },
       onText: text => {
         if (!offlineDictation && !offlineDictationFinishing) return;
@@ -4346,10 +4365,15 @@ async function startOfflineDictation(fallback = true) {
           if (Date.now() - offlineLastSpeech >= pauseMs()) finishOfflineDictation();
         }, pauseMs() + 100);
       },
-      onError: msg => { toast('Offline Whisper failed: ' + msg); finishOfflineDictation(); },
+      onError: msg => {
+        if (offlineDictationFailed) return;
+        offlineDictationFailed = true;
+        toast('Offline Whisper failed: ' + msg + '. Please repeat or type your request.');
+        void finishOfflineDictation(false);
+      },
     });
     micHeld = true; micActive = true; micBtn.classList.add('live');
-    setState('LISTENING', 'Offline Whisper is listening… tap the mic to send'); engine('stt', true);
+    setState('LISTENING', fallback ? 'Offline Whisper is listening. Please repeat your request.' : 'Offline Whisper is listening… tap the mic to send'); engine('stt', true);
     log('ok', 'offline Whisper dictation started' + (fallback ? ' after browser speech service was unavailable' : ' (browser speech recognition unavailable)'));
     return true;
   } catch (e) {
@@ -4370,12 +4394,19 @@ function startOfflineFallback() {
     if (!micHeld) deliverDictation('');
   });
 }
-async function finishOfflineDictation() {
+async function finishOfflineDictation(send = true) {
   if (!offlineDictation || offlineDictationFinishing) return;
   offlineDictationFinishing = true; clearTimeout(offlineFinishTimer);
   const handle = offlineDictation; offlineDictation = null;
-  try { await handle.stop(); } catch (e) { log('warn', 'offline Whisper did not flush cleanly: ' + e.message); }
-  const text = offlineDictationText.join(' ').replace(/\s+/g, ' ').trim();
+  try {
+    if (send) await handle.stop();
+    else handle.abort();
+  } catch (e) {
+    send = false;
+    log('warn', 'offline Whisper did not flush cleanly: ' + e.message);
+    toast('Offline Whisper could not finish. Please repeat or type your request.');
+  }
+  const text = send && !offlineDictationFailed ? offlineDictationText.join(' ').replace(/\s+/g, ' ').trim() : '';
   offlineDictationText = []; offlineDictationFinishing = false;
   micHeld = false; micActive = false; micBtn.classList.remove('live'); showHeard(''); engine('stt', false);
   if (wakeOn && wakePaused) { wakePaused = false; loopWake(); }
@@ -4384,7 +4415,7 @@ async function finishOfflineDictation() {
 function finishDictation(t) {
   clearInterval(dictTick); dictUtt = null;
   const r = rec; rec = null;
-  if (r) { r.onend = null; r.onresult = null; try { r.stop(); } catch (e) {} }
+  if (r) { r.onend = null; r.onresult = null; r.onerror = null; try { r.stop(); } catch (e) {} }
   micHeld = false; micActive = false; micBtn.classList.remove('live'); showHeard(''); engine('stt', false);
   if (wakeOn && wakePaused) { wakePaused = false; loopWake(); }
   if (!wakeOn) dropBoost();   // release the microphone when nothing is listening
@@ -4446,19 +4477,24 @@ let wakeNetFails = 0, wakeUtt = null, wakeTick = 0;
 // One collector for the whole time the wake word is on: it survives recogniser restarts, so a sentence split by
 // a restart (or by pauses) still arrives whole.
 function makeWakeUtt() {
+  let captureEpoch = lastSafetyEpoch;
   return Voice.createUtterance({ silenceMs: pauseMs(), fastMs: 900, maxMs: 30000, idleMs: 8000, wakeWords: Lang.wakeWords(settings.wakeWord), isEcho,
-    onWake: hasCmd => { awaitingCmd = true; sfx.wake(); log('ok', hasCmd ? 'wake word + command' : 'wake word detected'); setState('LISTENING', 'Listening… I’ll answer when you pause'); },
+    onWake: hasCmd => { captureEpoch = lastSafetyEpoch; awaitingCmd = true; sfx.wake(); log('ok', hasCmd ? 'wake word + command' : 'wake word detected'); setState('LISTENING', 'Listening… I’ll answer when you pause'); },
     // Only if you said just "Jarvis" and then nothing for a moment: answer "Yes, sir?" (muted, so it isn't heard as a command).
     onPrompt: () => { const yes = Persona.say('wake'); setState('LISTENING', yes); speak(yes); },
     onProgress: showHeard,
-    onCommit: t => { awaitingCmd = false; lastWakeCommit = Date.now(); showHeard(''); log('ok', 'heard: "' + t + '"'); handleUser(t, 'wake'); },
+    onCommit: t => {
+      awaitingCmd = false; showHeard('');
+      if (captureEpoch !== lastSafetyEpoch) return;
+      lastWakeCommit = Date.now(); log('ok', 'heard: "' + t + '"'); handleUser(t, 'wake');
+    },
     onIdle: () => { awaitingCmd = false; showHeard(''); if (state === 'LISTENING') setState('LISTENING', 'Say "' + settings.wakeWord + '" to wake me'); },
     onDrop: () => { awaitingCmd = false; showHeard(''); } });
 }
 // Browsers stop speech recognition while the page is hidden (Web Speech spec), so the browser listener pauses then;
 // the Windows listener (wakeword.js) covers other tabs/apps. wakeRunning/wakeEndedAt feed a watchdog that restarts
 // a recogniser Chrome ended without telling us — the "animation on, but it doesn't hear me" state.
-let wakeRunning = false, wakeEndedAt = 0, wakeHidden = false, lastHeardLog = '';
+let wakeRunning = false, wakeEndedAt = 0, wakeRetryAt = 0, wakeHidden = false, lastHeardLog = '';
 // "I can hear sound but not words": the mic level shows someone talking (voice-band energy for 2.5 s) while the
 // recogniser has returned nothing for 4 s — usually speaking from too far away. Say so (at most every 2 minutes)
 // instead of just animating.
@@ -4497,7 +4533,10 @@ function loopWake() {
       if (wakeUtt) { wakeUtt.setMuted(isSpeakingNow()); wakeUtt.tick(); }
       quietCheck();
       // Watchdog: if listening has been down for 3 s and nothing is starting it, start it.
-      if (wakeOn && !wakePaused && !wakeHidden && !wakeRunning && !wakeStarting && Date.now() - wakeEndedAt > 3000) { log('warn', 'wake word: listener had stopped — restarting'); wakeEndedAt = Date.now(); retireWakeRec(); loopWake(); }
+      const now = Date.now();
+      if (wakeOn && !wakePaused && !wakeHidden && !wakeRunning && !wakeStarting && now > Math.max(wakeEndedAt + 3000, wakeRetryAt)) {
+        log('warn', 'wake word: listener had stopped — restarting'); wakeEndedAt = now; retireWakeRec(); loopWake();
+      }
     }, 150);
     retireWakeRec();
     const gen = wakeGen, r = wakeRec = makeRec(true);
@@ -4524,8 +4563,10 @@ function loopWake() {
       if (document.hidden) return;   // errors from being in the background aren't real failures — resume on return
       if (ev.error === 'network' && wakeOn) {
         wakeNetFails++;
+        wakeUtt = makeWakeUtt(); awaitingCmd = false; showHeard('');
         if (wakeNetFails < 4) { log('warn', 'wake word: speech service unreachable (' + wakeNetFails + '/4) — retrying'); return; }
-        notify('Wake word turned off', 'The speech service was unreachable several times in a row — tap the mic to turn it back on.');
+        log('warn', 'Browser wake recognition is unavailable; continuing with a slower retry.');
+        return;
       }
       voiceError(ev.error);
     };
@@ -4534,9 +4575,11 @@ function loopWake() {
       wakeRunning = false; wakeStarting = false; wakeEndedAt = Date.now(); wakeRec = null;
       if (wakeUtt) wakeUtt.sessionEnded();   // keeps a half-finished sentence across the restart
       if (!wakeOn || wakePaused || wakeHidden) return;
-      setTimeout(() => { if (mine()) loopWake(); }, wakeNetFails > 0 ? Math.min(8000, 500 * Math.pow(2, wakeNetFails)) : 250);
+      const delay = wakeNetFails > 0 ? Math.min(8000, 500 * Math.pow(2, wakeNetFails)) : 250;
+      wakeRetryAt = wakeEndedAt + delay;
+      setTimeout(() => { if (mine()) loopWake(); }, delay);
     };
-    startRec(r).catch(e => { if (!mine()) return; wakeStarting = false; wakeRunning = false; wakeEndedAt = Date.now(); wakeRec = null; log('err', 'wake listener failed: ' + e.message); });
+    startRec(r, mine).catch(e => { if (!mine()) return; wakeStarting = false; wakeRunning = false; wakeEndedAt = Date.now(); wakeRec = null; log('err', 'wake listener failed: ' + e.message); });
   } catch (e) { wakeStarting = false; wakeRunning = false; wakeEndedAt = Date.now(); log('err', 'wake listener failed: ' + e.message); }
 }
 // The Windows listener (wakeword.js): on while the wake word is on, so "Jarvis" is heard in other tabs/apps too.
@@ -4550,7 +4593,7 @@ function startWake() {
   if (!SR && !/win/i.test(navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || '')) { toast('Wake word needs Windows speech or Chrome/Edge speech support'); return; }
   settings.wakeEnabled = true; saveSettings();
   wakeOn = true; wakeNetFails = 0; wakeBtn.classList.add('on'); ensureAnalyser(); micActive = true;
-  wakeUtt = null; wakeHidden = document.hidden; wakeEndedAt = Date.now();   // fresh collector: picks up the current wake word, language and pause setting
+  wakeUtt = null; wakeHidden = document.hidden; wakeEndedAt = Date.now(); wakeRetryAt = 0;   // fresh collector: picks up the current wake word, language and pause setting
   log('ok', 'wake word armed — say "' + settings.wakeWord + '"');
   setState('LISTENING', 'Say "' + settings.wakeWord + '" to wake me'); engine('stt', true);
   setNativeWake(true);

@@ -14,21 +14,30 @@ const Stt = (() => {
     if (!r.ok && !j.error) j.error = 'HTTP ' + r.status;
     return j;
   }
-  async function start({ onText, onError, onActivity, lang = 'en', chunkSec = 25, silenceMs = 0, getStream, ctxFactory, send } = {}) {
+  async function start({ onText, onError, onActivity, failFast = false, lang = 'en', chunkSec = 25, silenceMs = 0, getStream, ctxFactory, send } = {}) {
     const sendWav = send || post;
     const stream = await (getStream ? getStream() : navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, channelCount: 1 } }));
     const ctx = ctxFactory ? ctxFactory() : new (window.AudioContext || window.webkitAudioContext)();
     const rate = ctx.sampleRate, src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1), mute = ctx.createGain();
     mute.gain.value = 0;                                                      // the processor only runs while connected; muted so the lecture is not played back
-    let parts = [], total = 0, stopped = false, chain = Promise.resolve(), errors = 0, failedOnce = false, pieces = 0, heardSpeech = false, quietSamples = 0;
+    let parts = [], total = 0, stopped = false, aborted = false, chain = Promise.resolve(), errors = 0, failedOnce = false, pieces = 0, heardSpeech = false, quietSamples = 0;
     const merge = () => { const all = new Float32Array(total); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; } parts = []; total = 0; return all; };
     function enqueue(samples) {
       if (!samples.length) return;
       const small = WavUtil.downsample(samples, rate, 16000), wav = WavUtil.encodeWav(small, 16000);
       chain = chain.then(async () => {
+        if (aborted || (failFast && failedOnce)) return;
         const r = await sendWav(wav, lang).catch(e => ({ error: String((e && e.message) || e) }));
+        if (aborted || (failFast && failedOnce)) return;
         pieces++;
-        if (r.error) { errors++; if (r.notInstalled || errors === 3) { if (!failedOnce) { failedOnce = true; onError && onError(r.error, !!r.notInstalled); } } return; }
+        if (r.error) {
+          errors++;
+          if (!failedOnce && (failFast || r.notInstalled || errors === 3)) {
+            failedOnce = true;
+            onError?.(r.error, !!r.notInstalled);
+          }
+          return;
+        }
         errors = 0;
         if (r.text && r.text.trim()) onText && onText(r.text.trim(), r);
       });
@@ -58,9 +67,19 @@ const Stt = (() => {
         if (stopped) return; stopped = true;
         try { enqueue(merge()); } catch (e) { /* nothing left */ }
         cleanup();
-        await Promise.race([chain, new Promise(r => setTimeout(r, waitMs))]);
+        let timer;
+        try {
+          const completed = await Promise.race([
+            chain.then(() => true),
+            new Promise(resolve => { timer = setTimeout(() => resolve(false), waitMs); }),
+          ]);
+          if (!completed && failFast && !failedOnce) {
+            failedOnce = true;
+            onError?.('Transcription timed out.', false);
+          }
+        } finally { clearTimeout(timer); }
       },
-      abort() { stopped = true; cleanup(); },
+      abort() { aborted = true; if (!stopped) cleanup(); stopped = true; },
     };
   }
   return { ready, status, start };
