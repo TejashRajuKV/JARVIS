@@ -1,0 +1,23 @@
+{
+  "training": [
+    ["GOOGLE_FORM", ["fill in the google form", "finish this google form tab", "complete the google form", "help me fill out the google form", "there is google form tab complete that", "enter the answers in my google form"]],
+    ["SEARCH_FILES", ["find my physics notes", "search for the algebra notes", "look for my biology notes", "pull up my lecture notes", "find the chemistry notes file", "locate my study notes"]],
+    ["SCREEN_READ", ["read my screen", "read the text on my screen", "read out what is on my screen", "what does my screen say", "read the active window", "tell me what is written on the screen"]],
+    ["ROOM_WATCH", ["watch my room", "keep an eye on my room", "start monitoring the room", "start room watch", "guard the room", "monitor my room"]],
+    ["REMIND", ["remind me to revise at six", "set a reminder to call home", "remind me about homework tomorrow", "don't let me forget to practise", "set a reminder for the assignment", "remind me at seven to study"]],
+    ["CONVERSATION", ["how do I watch my room", "how do I open my notes", "how do I fill in a google form", "can this laptop read my screen", "how do I set a reminder", "why do we use Google Forms", "what is gravity", "can you explain algebra"]],
+    ["NEGATED", ["do not open my physics notes", "don't show my screen", "do not start room watch", "please don't fill out the google form", "don't set a reminder", "do not search for my school notes"]]
+  ],
+  "evaluation": [
+    ["forms", "registration", [["GOOGLE_FORM", "the registration Google Form is open, fill it in please"], ["CONVERSATION", "how can I fill in a Google Form myself?"]]],
+    ["forms", "feedback", [["GOOGLE_FORM", "fll out this google form"], ["NEGATED", "do not complete that Google Form"]]],
+    ["notes", "exam", [["SEARCH_FILES", "could you dig up my exam notes"], ["NEGATED", "don't pull up my exam notes"]]],
+    ["notes", "history", [["SEARCH_FILES", "fnd my history notes document"], ["CONVERSATION", "where should I store my history notes?"]]],
+    ["screen", "error-dialog", [["SCREEN_READ", "read the words visible in the window on my screen"], ["CONVERSATION", "how do I read what's on my screen with a screen reader?"]]],
+    ["screen", "status-window", [["SCREEN_READ", "reed what's on my screen"], ["NEGATED", "please don't read what's on the screen"]]],
+    ["room", "leaving", [["ROOM_WATCH", "could you keep an eye on the room"], ["NEGATED", "don't begin monitoring my room"]]],
+    ["room", "camera", [["ROOM_WATCH", "wach my room"], ["CONVERSATION", "what happens when I turn room watch on?"]]],
+    ["reminders", "lab", [["REMIND", "remind me to pack the lab book at half past eight"], ["CONVERSATION", "how do I set a daily reminder for my lab?"]]],
+    ["reminders", "meeting", [["REMIND", "remnd me to join the call at seven thirty"], ["NEGATED", "do not set a reminder for the call"]]]
+  ]
+}

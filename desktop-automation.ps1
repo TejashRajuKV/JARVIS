@@ -163,12 +163,17 @@ public static class JarvisDesktopWindow {
           $clickInfo.IsOffscreen -or $clickInfo.IsPassword) {
         throw 'The approved click target changed while focusing. Inspect it again.'
       }
+      if ($request.strictTarget) {
+        $name = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, [string]$request.expected)
+        $before = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $name) | Where-Object { !$_.Current.IsOffscreen -and !$_.Current.IsPassword })
+        if ($before.Count -gt 0) { throw 'The expected result is already visible. Inspect the window again.' }
+      }
       $match.invoke.Invoke()
       $verified = $false
       if ($request.strictTarget) {
-        $name = [System.Windows.Automation.PropertyCondition]::new($AE::NameProperty, [string]$request.expected)
-        for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        for ($attempt = 0; $attempt -lt 20; $attempt++) {
           try {
+            if ($root.Current.ProcessId -ne $request.window.pid -or $root.Current.NativeWindowHandle -ne [int]$request.window.handle) { break }
             $hits = @($root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $name) | Where-Object { !$_.Current.IsOffscreen -and !$_.Current.IsPassword })
             if ($hits.Count -eq 1) { $verified = $true; break }
           } catch [System.Windows.Automation.ElementNotAvailableException] { break }

@@ -82,6 +82,7 @@ for (const [heard, meant] of HEARD) { const got = SpeechFix.fix(heard); check('S
 }
 check('Speech', 'of the recogniser’s guesses, the one with JARVIS words wins', SpeechFix.pickAlternative(['create a front', 'create a frontend', 'create a front and']) === 'create a frontend');
 check('Speech', 'the first guess is kept when no other is clearly better', SpeechFix.pickAlternative(['open chrome', 'open crow']) === 'open chrome');
+check('Speech', 'a command-rich alternative cannot drop a spoken denial', SpeechFix.pickAlternative(["don't read my screen", 'open chrome and show my desktop']) === "don't read my screen");
 // after repair, the misheard request reaches the right place
 check('Speech', 'repaired "creative front and for calculator app" is a frontend request', /frontend/.test(SpeechFix.fix('creative front and for calculator app')));
 

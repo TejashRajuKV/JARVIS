@@ -23,15 +23,27 @@ function windowsAdapter(request) {
 
 function createController({ adapter = windowsAdapter, now = Date.now, ttl = 120000, control, strict = false, allowExtended = () => false } = {}) {
   const windows = new Map(), observations = new Map(), approvals = createApprovals({ now, ttl });
-  control?.onStop(() => { windows.clear(); observations.clear(); approvals.clear(); return { desktopApprovalsRevoked: true }; });
+  let generation = 0;
+  control?.onStop(() => {
+    generation++;
+    windows.clear(); observations.clear(); approvals.clear();
+    return { desktopApprovalsRevoked: true };
+  });
+  function checkGeneration(started) {
+    control?.assertRunning();
+    if (generation !== started) throw new Error('The desktop request was cancelled. Refresh the window list and start again.');
+  }
   const text = (value, limit = 200) => String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, limit);
   const purge = () => {
     for (const map of [windows, observations]) for (const [id, value] of map)
       if (value.expires <= now()) map.delete(id);
   };
   async function list() {
+    const started = generation;
+    checkGeneration(started);
     purge();
     const result = await adapter({ operation: 'list' });
+    checkGeneration(started);
     const rows = [];
     for (const window of (result.windows || []).slice(0, 40)) {
       if (!window.handle || !window.pid || !window.title) continue;
@@ -43,20 +55,24 @@ function createController({ adapter = windowsAdapter, now = Date.now, ttl = 1200
     return { windows: rows };
   }
   async function read(windowId) {
-    control?.assertRunning();
+    const started = generation;
+    checkGeneration(started);
     purge();
     const window = windows.get(windowId);
     if (!window) throw new Error('Refresh the window list and select the application again.');
     const result = await require('./screen-perception').readAccessible({ source: 'window', window, adapter });
     if (!result) throw new Error('Windows did not expose readable text for this window. Restore it and try again.');
-    control?.assertRunning();
+    checkGeneration(started);
     return result;
   }
   async function inspect(windowId) {
+    const started = generation;
+    checkGeneration(started);
     purge();
     const window = windows.get(windowId);
     if (!window) throw new Error('Refresh the window list and select the application again.');
     const result = await adapter({ operation: 'inspect', window });
+    checkGeneration(started);
     if (!Array.isArray(result.controls)) throw new Error('The application did not return accessible controls.');
     const id = crypto.randomUUID(), controls = [];
     const targets = new Map();

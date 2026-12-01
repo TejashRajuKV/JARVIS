@@ -61,6 +61,20 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   await failedController.act(approvedFail);
   check('Recovery','a failed native action consumes its snapshot and cannot replay',failure.status===409&&failedCalls===1);
 
+  let onStop, finishInspection;
+  const guarded = createController({
+    control: { onStop: fn => { onStop = fn; }, assertRunning() {} },
+    adapter: request => request.operation === 'list'
+      ? {windows:[{handle:'303',pid:53,title:'Delayed fixture'}]}
+      : new Promise(resolve => { finishInspection = resolve; }),
+  });
+  const delayedWindow = (await guarded.list()).windows[0];
+  const pendingInspection = guarded.inspect(delayedWindow.id).then(() => '', error => error.message);
+  onStop();
+  finishInspection({controls:[control]});
+  check('Emergency stop', 'a slow inspection cannot issue a fresh snapshot after stop and resume',
+    /cancelled/.test(await pendingInspection));
+
   if (process.platform === 'win32') {
     const title = 'JARVIS fixture ' + randomUUID();
     const child = spawn('powershell.exe', ['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',
@@ -161,7 +175,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         '--force-renderer-accessibility=complete','--enable-features=UiaProvider','--app=http://127.0.0.1:' + server.address().port,
       ], { windowsHide:false,stdio:'ignore' });
       try {
-        const native = createController();
+        const native = createController({ strict:true });
         let window;
         for (let i=0;i<20&&!window;i++) {
           window = (await native.list()).windows.find(item => item.title.startsWith(webTitle));
@@ -192,7 +206,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
         const next = await native.inspect(window.id);
         const button = next.controls.find(item => item.name==='Apply'&&item.canClick);
         if (!button) throw new Error('Browser fixture button is unavailable.');
-        const click = {snapshotId:next.snapshotId,controlId:button.id,action:'click'};
+        const click = {snapshotId:next.snapshotId,controlId:button.id,action:'click',expected:'Applied: Browser task 42'};
         const preview = await native.act(click);
         const clicked = await native.act({...click,approved:true,approvalToken:preview.body.approvalToken});
         let after;
@@ -202,9 +216,9 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
           await wait(300);
         }
         check('Website UIA','clicks the page button and observes the updated page text',
-          clicked.status===200&&after.controls.some(item=>item.name==='Applied: Browser task 42'),
+          clicked.status===200&&clicked.body.verified===true&&after.controls.some(item=>item.name==='Applied: Browser task 42'),
           {clicked,controls:after.controls.map(item=>item.type+':'+item.name),truncated:after.truncated});
-        if(clicked.status!==200||!after.controls.some(item=>item.name==='Applied: Browser task 42'))
+        if(clicked.status!==200||clicked.body.verified!==true||!after.controls.some(item=>item.name==='Applied: Browser task 42'))
           throw Error('Browser click failed: '+JSON.stringify({clicked,controls:after.controls.map(item=>item.name),truncated:after.truncated}));
       } finally {
         if (browser.exitCode === null) {
