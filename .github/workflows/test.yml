@@ -22,8 +22,8 @@ jobs:
         # package.json and unpdf require Node >=22; test supported LTS/current majors only.
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: npm
