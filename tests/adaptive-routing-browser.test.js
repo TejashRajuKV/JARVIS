@@ -12,8 +12,8 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await browser.cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await browser.cdp.send('Page.navigate',{url:server.base+'/?skipboot'});
   const evaluate=async expression=>{const value=await browser.cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(value.exceptionDetails)throw Error(value.exceptionDetails.exception?.description||value.exceptionDetails.text);return value.result.value;};
-  let ready=false;for(let i=0;i<300&&!ready;i++){await sleep(100);ready=await evaluate('typeof AdaptiveNLU!=="undefined" && typeof handleUser==="function"').catch(()=>false);}
-  const diagnostic=ready?'':await evaluate('JSON.stringify({url:location.href,ready:document.readyState,title:document.title,adaptive:typeof AdaptiveNLU,chat:typeof handleUser})').catch(error=>error.message);
+  let ready=false;for(let i=0;i<300&&!ready;i++){await sleep(100);ready=await evaluate('document.readyState==="complete" && typeof AdaptiveNLU!=="undefined" && typeof handleUser==="function" && typeof Agent!=="undefined" && typeof Agent.execute==="function" && typeof Agent.watchSingle==="function"').catch(()=>false);}
+  const diagnostic=ready?'':await evaluate('JSON.stringify({url:location.href,ready:document.readyState,title:document.title,adaptive:typeof AdaptiveNLU,chat:typeof handleUser,agent:typeof Agent,agentExecute:typeof Agent!=="undefined"?typeof Agent.execute:"unavailable",scripts:[...document.scripts].filter(script=>script.src.endsWith("/agent.js")).map(script=>script.src)})').catch(error=>error.message);
   a.equal(ready,true,'chat fixture failed to load: '+diagnostic);a.equal(await evaluate('typeof document.querySelector("#adaptiveConfigure").onclick'), 'function');
   const result=await evaluate(`(async()=>{
    const oldFetch=window.fetch,oldExecute=Agent.execute,oldDeliver=deliver;let proposals=0,executions=0,preview;
