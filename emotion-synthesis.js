@@ -190,9 +190,10 @@ function register(app, { lane, ollama, lite = process.env.JARVIS_RUMIK_LITE || '
       signal.throwIfAborted();
       res.type('audio/wav').send(audio);
     } catch (error) {
-      if (!signal.aborted || error.name === 'TimeoutError') console.warn('[emotion-voice]', error.name === 'TimeoutError' ? 'Local synthesis timed out.' : error.message);
-      if (!res.destroyed) res.status(503).json({ error: lease?.controller.signal.aborted ? 'Local AI needed the GPU for a new request.'
-        : error.name === 'TimeoutError' ? 'Rumik took too long to prepare speech.'
+      const timedOut = signal.reason?.name === 'TimeoutError' || error.name === 'TimeoutError';
+      if (!signal.aborted || timedOut) console.warn('[emotion-voice]', timedOut ? 'Local synthesis timed out.' : error.message);
+      if (!res.destroyed && !res.headersSent) res.status(503).json({ error: lease?.controller.signal.aborted ? 'Local AI needed the GPU for a new request.'
+        : timedOut ? 'Rumik took too long to prepare speech.'
         : error.message === 'Ollama is still using the GPU.' || error.message === 'Another local model is using the GPU.'
           ? 'There is not enough GPU memory available for Rumik.' : 'Rumik could not generate audio.' });
     } finally {
