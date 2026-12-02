@@ -46,7 +46,12 @@ self.addEventListener('fetch', e => {
   // Network-first: edits to the app show up on the next load; the cache only answers when the backend is unreachable.
   e.respondWith(
     fetch(req).then(res => {
-      if (res && res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
+      if (res && res.ok && res.type === 'basic') {
+        const copy = res.clone();
+        const storing = caches.open(VERSION).then(c => c.put(req, copy)).catch(() => {});
+        // Keep the worker alive until the offline copy has actually been written.
+        if (typeof e.waitUntil === 'function') e.waitUntil(storing);
+      }
       return res;
     }).catch(async () => {
       const cached = await caches.match(req, { ignoreSearch: true });
