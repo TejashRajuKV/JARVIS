@@ -19,6 +19,7 @@ function fixture(beaconMode) {
   const beacons = [];
   const warnings = [];
   const sandbox = {
+    TAB_ID: 'test-tab',
     window: { JARVIS_STATE: { 'jarvis.migrated': true } },
     localStorage: { getItem: () => null, setItem() {}, get length() { return 0; } },
     document: { visibilityState: 'visible', addEventListener: (name, listener) => { events[name] = listener; } },
