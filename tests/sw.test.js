@@ -16,7 +16,12 @@ check('the version was bumped for this change so old caches (with the state copy
 // run the worker's own handlers with fakes
 const handlers = {}, caches = new Map();
 const mkCache = () => { const m = new Map(); return { m, put: async (r, v) => { m.set(typeof r === 'string' ? r : r.url, v); }, keys: async () => [...m.keys()].map(u => ({ url: u })), delete: async r => m.delete(r.url), addAll: async () => {}, match: async () => undefined }; };
-const sandbox = { self: { addEventListener: (n, f) => { handlers[n] = f; }, skipWaiting() {}, clients: { claim() {} } }, location: { origin: 'http://localhost:3001' }, URL, caches: { keys: async () => [...caches.keys()], delete: async k => caches.delete(k), open: async k => { if (!caches.has(k)) caches.set(k, mkCache()); return caches.get(k); }, match: async () => undefined }, fetch: async () => ({ ok: true, type: 'basic', clone() { return this; } }) };
+let offline = false;
+const offlineCache = new Map();
+const sandbox = { self: { addEventListener: (n, f) => { handlers[n] = f; }, skipWaiting() {}, clients: { claim() {} } }, location: { origin: 'http://localhost:3001' }, URL,
+  Response: { error: () => ({ status: 0, networkError: true }) },
+  caches: { keys: async () => [...caches.keys()], delete: async k => caches.delete(k), open: async k => { if (!caches.has(k)) caches.set(k, mkCache()); return caches.get(k); }, match: async r => offlineCache.get(typeof r === 'string' ? r : r.url) },
+  fetch: async () => { if (offline) throw new Error('Backend offline'); return { ok: true, type: 'basic', clone() { return this; } }; } };
 new Function(...Object.keys(sandbox), src)(...Object.values(sandbox));
 (async () => {
   const ver = (src.match(/const VERSION = '([^']+)'/) || [])[1];
@@ -34,6 +39,19 @@ new Function(...Object.keys(sandbox), src)(...Object.values(sandbox));
   check('mixed-case, encoded, and bare API paths are never intercepted', responded === null);
   handlers.fetch({ request: { method: 'GET', url: 'http://localhost:3001/style.css' }, respondWith: p => { responded = p; } }); await responded; await new Promise(r => setTimeout(r, 10));
   check('ordinary files are fetched network-first and cached', cur.m.has('http://localhost:3001/style.css') || [...cur.m.keys()].some(k => /style\.css/.test(k)));
+  offline = true;
+  const offlineRequest = async (url, mode) => {
+    let reply;
+    handlers.fetch({ request: { method: 'GET', url, mode }, respondWith: p => { reply = p; } });
+    return reply;
+  };
+  check('offline CSS is not replaced by HTML',
+    (await offlineRequest('http://localhost:3001/missing.css', 'no-cors')).networkError === true);
+  check('offline JavaScript is not replaced by HTML',
+    (await offlineRequest('http://localhost:3001/missing.js', 'no-cors')).networkError === true);
+  offlineCache.set('index.html', { body: 'offline app shell' });
+  check('offline navigation may use the cached HTML shell',
+    (await offlineRequest('http://localhost:3001/missing-page', 'navigate')).body === 'offline app shell');
   console.log(`sw: ${total - fail}/${total}`);
   process.exitCode = fail ? 1 : 0;
 })();
