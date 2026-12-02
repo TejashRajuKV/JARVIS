@@ -31,9 +31,12 @@ function createLane() {
       let done;
       const finished = new Promise(resolve => { done = resolve; });
       speech = { controller, finished };
+      let released = false;
       return { controller, release() {
-        // An older aborted request must never release a newer speech lease.
-        if (speech?.controller === controller) { speech = null; done(); }
+        if (released) return;
+        released = true;
+        if (speech?.controller === controller) speech = null;
+        done(); // Always settle waiters even if the lease was superseded.
       } };
     },
     usedModel(name) { return used.has(modelId(name)); },
