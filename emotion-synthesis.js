@@ -109,8 +109,8 @@ function synthesize(python, lite, input, signal) {
       else resolve(audio);
     };
     const stop = error => {
-      if (failure) return;
-      failure = error;
+      if (failure || closed) return;
+      failure = error || new Error('Rumik synthesis was interrupted.');
       child.stdin.destroy(); // The worker watches for EOF, even during model load.
       force = setTimeout(() => {
         if (child.pid && child.exitCode === null && child.signalCode === null) {
