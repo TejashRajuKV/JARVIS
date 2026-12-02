@@ -37,7 +37,10 @@ new Function(...Object.keys(sandbox), src)(...Object.values(sandbox));
   check('/api/ requests are not intercepted at all', responded === null);
   for (const url of alternate) handlers.fetch({ request: { method: 'GET', url }, respondWith: p => { responded = p; } });
   check('mixed-case, encoded, and bare API paths are never intercepted', responded === null);
-  handlers.fetch({ request: { method: 'GET', url: 'http://localhost:3001/style.css' }, respondWith: p => { responded = p; } }); await responded; await new Promise(r => setTimeout(r, 10));
+  let cacheWrite;
+  handlers.fetch({ request: { method: 'GET', url: 'http://localhost:3001/style.css' }, respondWith: p => { responded = p; }, waitUntil: p => { cacheWrite = p; } }); await responded;
+  check('service worker holds its lifetime until the shell asset is cached', !!cacheWrite && typeof cacheWrite.then === 'function');
+  if (cacheWrite) await cacheWrite;
   check('ordinary files are fetched network-first and cached', cur.m.has('http://localhost:3001/style.css') || [...cur.m.keys()].some(k => /style\.css/.test(k)));
   offline = true;
   const offlineRequest = async (url, mode) => {
