@@ -99,6 +99,15 @@ function synthesize(python, lite, input, signal) {
     const child = spawn(python, ['-I', '-B', path.join(__dirname, 'emotion-synthesis.py'), lite], { windowsHide: true });
     const chunks = [];
     let bytes = 0, failure, force;
+    let closed = false;
+    const finish = (error, audio) => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(force);
+      signal.removeEventListener('abort', abort);
+      if (error) reject(error);
+      else resolve(audio);
+    };
     const stop = error => {
       if (failure) return;
       failure = error;
@@ -114,7 +123,12 @@ function synthesize(python, lite, input, signal) {
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
     child.stdin.on('error', error => stop(error));
-    child.on('error', error => stop(error));
+    child.on('error', error => {
+      // A missing Python executable can fail before Node gets a child PID or
+      // emits close. Resolve this request deterministically without hanging.
+      stop(error);
+      finish(error);
+    });
     child.stderr.resume();
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
@@ -122,13 +136,12 @@ function synthesize(python, lite, input, signal) {
       else if (!failure) chunks.push(chunk);
     });
     child.once('close', code => {
-      clearTimeout(force);
-      signal.removeEventListener('abort', abort);
+      if (closed) return;
       const audio = Buffer.concat(chunks);
-      if (failure) reject(failure);
+      if (failure) finish(failure);
       else if (code || audio.length < 44 || audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
-        reject(new Error('Rumik did not return a complete WAV.'));
-      } else resolve(audio);
+        finish(new Error('Rumik did not return a complete WAV.'));
+      } else finish(null, audio);
     });
     if (!failure) child.stdin.write(JSON.stringify(input) + '\n', 'utf8');
   });
