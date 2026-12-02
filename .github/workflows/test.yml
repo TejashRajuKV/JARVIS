@@ -28,6 +28,16 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      # Fail quickly on the two regressions that originally blocked this branch.
+      # The full discovery runner still executes them again as part of npm test.
+      - name: Run adaptive routing and Marks regressions
+        shell: pwsh
+        run: |
+          node tests/adaptive-routing-browser.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tests/marks.test.js
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        timeout-minutes: 3
       - name: Run test suite
         shell: pwsh
         run: |
