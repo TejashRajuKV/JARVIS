@@ -21,7 +21,7 @@ function createLane() {
       reasoning++;
       const release = () => { reasoning--; };
       if (!speech) return release;
-      if (background) return release; // Low-priority work can run when speech has the GPU; do not block its completion.
+      if (background) return release; // Background work must not cancel a speaking request.
       speech.controller.abort();
       return speech.finished.then(() => release);
     },
