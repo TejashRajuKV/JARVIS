@@ -69,8 +69,14 @@ const store = (() => {
     keys.forEach(k => { if (MERGE_KEYS.test(k) && pending[k] !== null) { const ids = idsOf(pending[k]); if (ids) { before[k] = synced[k]; synced[k] = ids; seq[k] = (sentSeq[k] = (sentSeq[k] || 0) + 1); } } });
     const body = '{"src":' + JSON.stringify(TAB_ID) + ',"set":{' + keys.map(k => JSON.stringify(k) + ':' + (pending[k] === null ? 'null' : pending[k])).join(',') + '},"base":' + JSON.stringify(base) + '}';
     keys.forEach(k => delete pending[k]);
-    if (beacon && navigator.sendBeacon && body.length < 60000) navigator.sendBeacon('api/state', new Blob([body], { type: 'application/json' }));
-    else fetch('api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 })
+    // sendBeacon can refuse a payload when its queue is full. In that case we
+    // must fall back to a keepalive fetch rather than silently discarding edits.
+    let queued = false;
+    if (beacon && navigator.sendBeacon && body.length < 60000) {
+      try { queued = navigator.sendBeacon('api/state', new Blob([body], { type: 'application/json' })); }
+      catch (error) { console.warn('state beacon unavailable:', error.message); }
+    }
+    if (!queued) fetch('api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json().catch(() => ({})); })
       .then(j => {
         // acknowledged: the server now holds what was sent — or, for a list another tab changed meanwhile, that list combined with the other tab's items, which this tab now takes

@@ -29,7 +29,17 @@ function createBatch({ sandbox, safePath, control, power }) {
 
   async function assertDirectory(dir) {
     const stat = await existing(dir);
-    if (!stat?.isDirectory() || stat.isSymbolicLink() || fold(await fs.realpath(dir)) !== fold(path.resolve(dir))) {
+    // Compare both paths after canonicalizing the trusted sandbox root. On
+    // Windows, os.homedir() can use an 8.3 alias such as RUNNER~1 whereas
+    // fs.realpath() returns its long spelling; comparing the raw strings
+    // rejects ordinary directories. A redirected recovery symlink still fails.
+    const relative = path.relative(sandbox, path.resolve(dir));
+    if (!stat?.isDirectory() || stat.isSymbolicLink() || !relative || relative === '..' ||
+        relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+      throw new Error('Marks recovery storage must be a regular local directory.');
+    }
+    const expected = path.join(await fs.realpath(sandbox), relative);
+    if (fold(await fs.realpath(dir)) !== fold(expected)) {
       throw new Error('Marks recovery storage must be a regular local directory.');
     }
   }
