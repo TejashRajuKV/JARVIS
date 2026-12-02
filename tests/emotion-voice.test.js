@@ -84,6 +84,18 @@ async function main() {
     const release = lane.enter();
     assert.equal((await speak('Busy')).status, 409);
     release();
+    // A completed speech lease must not clear the lease held by another reply.
+    const firstLease = lane.reserve();
+    assert.ok(firstLease);
+    firstLease.release();
+    const nextLease = lane.reserve();
+    assert.ok(nextLease);
+    firstLease.release();
+    assert.equal(lane.reserve(), null, 'releasing an old speech lease must not free the current one');
+    nextLease.release();
+    const fresh = lane.reserve();
+    assert.ok(fresh, 'the current lease can be released');
+    fresh.release();
     const started = new Promise(resolve => { began = resolve; });
     const holding = speak('Hold');
     await started;
