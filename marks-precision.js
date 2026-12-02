@@ -23,9 +23,19 @@ function createPrecision({ control, safePath, adapter, supported, complete, read
     if (!before.isFile() || before.isSymbolicLink()) throw new Error('Choose a regular file.');
     signal.throwIfAborted();
     const real = await fs.realpath(file);
-    const resolved = safePath(real);
+    // Revalidate the same allowed lexical path rather than feeding the
+    // canonical spelling back into safePath. Windows realpath expands 8.3
+    // directory aliases (e.g. RUNNER~1), so an unchanged allowed file may
+    // appear outside the configured root when compared as raw strings.
+    // safePath(file) still rejects symlinked parents and blocked destinations.
+    const resolved = safePath(file);
     const after = resolved && await fs.lstat(resolved, { bigint: true });
-    if (!after || !after.isFile() || path.basename(real) !== path.basename(name) || before.dev !== after.dev || before.ino !== after.ino ||
+    const requestedBase = path.basename(name);
+    const actualBase = path.basename(real);
+    const sameName = process.platform === 'win32'
+      ? actualBase.toLowerCase() === requestedBase.toLowerCase()
+      : actualBase === requestedBase;
+    if (!after || !after.isFile() || after.isSymbolicLink() || !sameName || before.dev !== after.dev || before.ino !== after.ino ||
         before.size !== after.size || before.mtimeNs !== after.mtimeNs) throw new Error('The file changed while it was being verified.');
     return { text: `Verified ${real}\n${after.size} bytes` };
   }
