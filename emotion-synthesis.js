@@ -21,7 +21,8 @@ function createLane() {
       reasoning++;
       const release = () => { reasoning--; };
       if (!speech) return release;
-      if (!background) speech.controller.abort();
+      if (background) return release; // Low-priority work can run when speech has the GPU; do not block its completion.
+      speech.controller.abort();
       return speech.finished.then(() => release);
     },
     reserve() {
@@ -30,7 +31,10 @@ function createLane() {
       let done;
       const finished = new Promise(resolve => { done = resolve; });
       speech = { controller, finished };
-      return { controller, release() { speech = null; done(); } };
+      return { controller, release() {
+        // An older aborted request must never release a newer speech lease.
+        if (speech?.controller === controller) { speech = null; done(); }
+      } };
     },
     usedModel(name) { return used.has(modelId(name)); },
   };
@@ -146,17 +150,21 @@ function register(app, { lane, ollama, lite = process.env.JARVIS_RUMIK_LITE || '
       return res.status(400).json({ error: 'Emotion Mode requires a short reply and valid voice controls.' });
     }
     const controller = new AbortController();
-    const close = () => controller.abort();
+    // Incoming request streams close when their body is fully received. A
+    // response can also emit close *after* the WAV was sent normally; neither
+    // should interrupt synthesis. Only abort when the client disconnects
+    // before the response has completed.
+    const close = () => { if (!res.writableEnded) controller.abort(); };
     res.once('close', close);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
     let lease;
     const preempt = () => controller.abort();
     try {
       // A reply may finish just before a short background embedding releases its slot.
-      for (let attempt = 0; !lease && attempt < 9; attempt++) {
+      for (let attempt = 0; !lease && attempt < 21; attempt++) {
         signal.throwIfAborted();
         lease = lane.reserve();
-        if (!lease && attempt < 8) await delay(250, undefined, { signal });
+        if (!lease && attempt < 20) await delay(250, undefined, { signal });
       }
       if (!lease) return res.status(409).json({ error: 'Local AI is busy. Try again after it finishes.' });
       lease.controller.signal.addEventListener('abort', preempt, { once: true });
