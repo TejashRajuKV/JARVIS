@@ -1115,12 +1115,16 @@ async function neuralClip(clean, l, rate, signal) {
 function playClip(url, rejectOnError = false) { // The queue owns playback order.
   return new Promise((res, reject) => {
     const a = new Audio(url); ttsAudio = a;
+    let finished = false;
     const pulse = setInterval(() => { speechPulse = .6 + Math.random() * .4; }, 160);
     const finish = error => {
+      if (finished) return; // pause/end/error can fire together; revoke only once.
+      finished = true;
       clearInterval(pulse); URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null;
       if (error && rejectOnError) reject(error); else res();
     };
-    a.onended = a.onpause = () => finish();
+    a.onended = () => finish();
+    a.onpause = () => finish(); // Stop resolves the queued playback without starting a fallback.
     a.onerror = () => finish(new Error('Audio could not be played.'));
     a.play().catch(finish);
   });
@@ -1205,6 +1209,7 @@ async function playEmotion(clean, { emotion, rate }) {
   const controller = new AbortController();
   emotionPlayback = controller;
   const { signal } = controller;
+  const voiceVersion = emotionModeVersion;
   engine('tts', true);
   try {
     if (!settings.emotionMode || !settings.tts) return;
@@ -1222,14 +1227,14 @@ async function playEmotion(clean, { emotion, rate }) {
       }
       if (!response.headers.get('content-type')?.includes('audio/wav')) throw new Error('Rumik did not return playable audio.');
       const clip = await response.blob();
-      if (signal.aborted) return;
+      if (signal.aborted || voiceVersion !== emotionModeVersion || !settings.emotionMode) return;
       const first = (clean.match(/^[^.!?।]{1,110}[.!?।]?/) || [clean])[0];
       lastSpoken = { text: clean, at: Date.now() };
       stateMsg.textContent = first; stateMsg.classList.add('caption'); markLang(stateMsg, first);
       await playClip(URL.createObjectURL(clip), true);
-      if (!signal.aborted) $('#emotionVoiceNote').textContent = 'Rumik generated this reply locally.';
+      if (!signal.aborted && voiceVersion === emotionModeVersion && settings.emotionMode) $('#emotionVoiceNote').textContent = 'Rumik generated this reply locally.';
     } catch (error) {
-      if (!signal.aborted) {
+      if (!signal.aborted && voiceVersion === emotionModeVersion && settings.emotionMode && settings.tts) {
         const detail = error.message || 'Expressive audio is unavailable.';
         $('#emotionVoiceNote').textContent = detail + ' Using the standard voice.';
         log('warn', 'Emotion Mode: ' + detail);
