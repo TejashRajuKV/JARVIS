@@ -21,7 +21,8 @@ function createLane() {
       reasoning++;
       const release = () => { reasoning--; };
       if (!speech) return release;
-      if (!background) speech.controller.abort();
+      if (background) return release; // Background work must not cancel a speaking request.
+      speech.controller.abort();
       return speech.finished.then(() => release);
     },
     reserve() {
@@ -30,7 +31,13 @@ function createLane() {
       let done;
       const finished = new Promise(resolve => { done = resolve; });
       speech = { controller, finished };
-      return { controller, release() { speech = null; done(); } };
+      let released = false;
+      return { controller, release() {
+        if (released) return;
+        released = true;
+        if (speech?.controller === controller) speech = null;
+        done(); // Always settle waiters even if the lease was superseded.
+      } };
     },
     usedModel(name) { return used.has(modelId(name)); },
   };
@@ -92,9 +99,18 @@ function synthesize(python, lite, input, signal) {
     const child = spawn(python, ['-I', '-B', path.join(__dirname, 'emotion-synthesis.py'), lite], { windowsHide: true });
     const chunks = [];
     let bytes = 0, failure, force;
+    let closed = false;
+    const finish = (error, audio) => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(force);
+      signal.removeEventListener('abort', abort);
+      if (error) reject(error);
+      else resolve(audio);
+    };
     const stop = error => {
-      if (failure) return;
-      failure = error;
+      if (failure || closed) return;
+      failure = error || new Error('Rumik synthesis was interrupted.');
       child.stdin.destroy(); // The worker watches for EOF, even during model load.
       force = setTimeout(() => {
         if (child.pid && child.exitCode === null && child.signalCode === null) {
@@ -107,7 +123,12 @@ function synthesize(python, lite, input, signal) {
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
     child.stdin.on('error', error => stop(error));
-    child.on('error', error => stop(error));
+    child.on('error', error => {
+      // A missing Python executable can fail before Node gets a child PID or
+      // emits close. Resolve this request deterministically without hanging.
+      stop(error);
+      finish(error);
+    });
     child.stderr.resume();
     child.stdout.on('data', chunk => {
       bytes += chunk.length;
@@ -115,13 +136,12 @@ function synthesize(python, lite, input, signal) {
       else if (!failure) chunks.push(chunk);
     });
     child.once('close', code => {
-      clearTimeout(force);
-      signal.removeEventListener('abort', abort);
+      if (closed) return;
       const audio = Buffer.concat(chunks);
-      if (failure) reject(failure);
+      if (failure) finish(failure);
       else if (code || audio.length < 44 || audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') {
-        reject(new Error('Rumik did not return a complete WAV.'));
-      } else resolve(audio);
+        finish(new Error('Rumik did not return a complete WAV.'));
+      } else finish(null, audio);
     });
     if (!failure) child.stdin.write(JSON.stringify(input) + '\n', 'utf8');
   });
@@ -146,17 +166,21 @@ function register(app, { lane, ollama, lite = process.env.JARVIS_RUMIK_LITE || '
       return res.status(400).json({ error: 'Emotion Mode requires a short reply and valid voice controls.' });
     }
     const controller = new AbortController();
-    const close = () => controller.abort();
+    // Incoming request streams close when their body is fully received. A
+    // response can also emit close *after* the WAV was sent normally; neither
+    // should interrupt synthesis. Only abort when the client disconnects
+    // before the response has completed.
+    const close = () => { if (!res.writableEnded) controller.abort(); };
     res.once('close', close);
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(90000)]);
     let lease;
     const preempt = () => controller.abort();
     try {
       // A reply may finish just before a short background embedding releases its slot.
-      for (let attempt = 0; !lease && attempt < 9; attempt++) {
+      for (let attempt = 0; !lease && attempt < 21; attempt++) {
         signal.throwIfAborted();
         lease = lane.reserve();
-        if (!lease && attempt < 8) await delay(250, undefined, { signal });
+        if (!lease && attempt < 20) await delay(250, undefined, { signal });
       }
       if (!lease) return res.status(409).json({ error: 'Local AI is busy. Try again after it finishes.' });
       lease.controller.signal.addEventListener('abort', preempt, { once: true });
@@ -166,9 +190,10 @@ function register(app, { lane, ollama, lite = process.env.JARVIS_RUMIK_LITE || '
       signal.throwIfAborted();
       res.type('audio/wav').send(audio);
     } catch (error) {
-      if (!signal.aborted || error.name === 'TimeoutError') console.warn('[emotion-voice]', error.name === 'TimeoutError' ? 'Local synthesis timed out.' : error.message);
-      if (!res.destroyed) res.status(503).json({ error: lease?.controller.signal.aborted ? 'Local AI needed the GPU for a new request.'
-        : error.name === 'TimeoutError' ? 'Rumik took too long to prepare speech.'
+      const timedOut = signal.reason?.name === 'TimeoutError' || error.name === 'TimeoutError';
+      if (!signal.aborted || timedOut) console.warn('[emotion-voice]', timedOut ? 'Local synthesis timed out.' : error.message);
+      if (!res.destroyed && !res.headersSent) res.status(503).json({ error: lease?.controller.signal.aborted ? 'Local AI needed the GPU for a new request.'
+        : timedOut ? 'Rumik took too long to prepare speech.'
         : error.message === 'Ollama is still using the GPU.' || error.message === 'Another local model is using the GPU.'
           ? 'There is not enough GPU memory available for Rumik.' : 'Rumik could not generate audio.' });
     } finally {
