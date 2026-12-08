@@ -30,6 +30,18 @@ function evaluate(cases,nlu,training=[]){
  }
  return {...out,reviewOnly:true,automaticRuleChanges:false};
 }
-function main(){const source=fs.readFileSync(path.join(ROOT,'tests','paraphrase.test.js'),'utf8'),start=source.indexOf('const CASES = '),end=source.indexOf('\n];',start)+3;if(start<0||end<3)throw Error('Paraphrase examples not found');const box={};vm.runInNewContext(source.slice(start,end)+';this.rows=CASES;',box,{timeout:1000});const nlu=require('../agent-tools')({APPS:{},safePath:()=>null,llm:{},DEFAULT_MODEL:'fixture'}).NLU;const routineBox={store:{get:(_k,d)=>d,set(){}},$:()=>null,NLU:nlu};vm.runInNewContext(fs.readFileSync(path.join(ROOT,'routines.js'),'utf8')+';this.routines=Routines;',routineBox,{timeout:1000});const pipeline={normalize:nlu.normalize,classify:(norm,ctx)=>routineBox.routines.match(norm.text)?{intent:'ROUTINE_RUN',confidence:1}:nlu.classify(norm,ctx)};const result=evaluate(box.rows,pipeline,require('../intent-exemplars.json').examples);const regressions=evaluate(require('../tests/intent-regression-cases.json'),pipeline);const file=process.argv[2]||path.join(ROOT,'tests','intent-evaluation.json');fs.writeFileSync(file,JSON.stringify({generated:new Date().toISOString(),...result,regressions},null,2));console.log(result.correct+'/'+result.total+' held-out-from-exemplars phrases correct; '+result.confidentWrong+' confident-wrong; '+result.deferred+' deferred; '+result.exactTrainingOverlap+' exact training overlaps excluded.');console.log(regressions.correct+'/'+regressions.total+' fixed routing regressions correct.');if(result.confidentWrong || regressions.correct!==regressions.total)process.exitCode=1;}
+function loadBaseline() {
+ const source=fs.readFileSync(path.join(ROOT,'tests','paraphrase.test.js'),'utf8');
+ const start=source.indexOf('const CASES = '), end=source.indexOf('\n];',start);
+ if(start<0||end<start)throw Error('Paraphrase examples not found');
+ const box={};
+ vm.runInNewContext(source.slice(start,end+3)+';this.rows=CASES;',box,{timeout:1000});
+ const nlu=require('../agent-tools')({APPS:{},safePath:()=>null,llm:{},DEFAULT_MODEL:'fixture'}).NLU;
+ const routineBox={store:{get:(_k,d)=>d,set(){}},$:()=>null,NLU:nlu};
+ vm.runInNewContext(fs.readFileSync(path.join(ROOT,'routines.js'),'utf8')+';this.routines=Routines;',routineBox,{timeout:1000});
+ const pipeline={...nlu,classify:(norm,ctx)=>routineBox.routines.match(norm.text)?{intent:'ROUTINE_RUN',confidence:1}:nlu.classify(norm,ctx)};
+ return {cases:box.rows,pipeline};
+}
+function main(){const {cases,pipeline}=loadBaseline();const result=evaluate(cases,pipeline,require('../intent-exemplars.json').examples);const regressions=evaluate(require('../tests/intent-regression-cases.json'),pipeline);const file=process.argv[2]||path.join(ROOT,'tests','intent-evaluation.json');fs.writeFileSync(file,JSON.stringify({generated:new Date().toISOString(),...result,regressions},null,2));console.log(result.correct+'/'+result.total+' held-out-from-exemplars phrases correct; '+result.confidentWrong+' confident-wrong; '+result.deferred+' deferred; '+result.exactTrainingOverlap+' exact training overlaps excluded.');console.log(regressions.correct+'/'+regressions.total+' fixed routing regressions correct.');if(result.confidentWrong || regressions.correct!==regressions.total)process.exitCode=1;}
 if(require.main===module)main();
-module.exports={evaluate};
+module.exports={evaluate,loadBaseline};
