@@ -6,7 +6,7 @@
   [["CONVERSATION"], ["how do I open my notes?", "Can this laptop set the volume to 30?", "could you pull up my physics notes and explain inertia?"]],
   [["SEARCH_FILES"], ["could you pull up my physics notes"]],
   [["OPEN_WEB"], ["open the physics notes website"]],
-  [["GOOGLE_FORM"], ["there is google form tab complete that", "could you fill out this Google Form"]],
+  [["GOOGLE_FORM"], ["there is google form tab complete that", "could you fill out this Google Form", "the Google Form is open, fill it in please", "fill in the Google Form in that tab"]],
   [["ROOM_WATCH"], ["watch my room", "can you keep an eye on my room"]],
   [["SCREEN_READ"], ["read what is on my screen"]],
   [["NEGATED"], ["Jarvis, please don't read what's on the screen", "don't begin monitoring my room", "do not complete that Google Form"]],

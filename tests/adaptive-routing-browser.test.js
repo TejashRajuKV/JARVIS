@@ -12,7 +12,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   await browser.cdp.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await browser.cdp.send('Page.navigate',{url:server.base+'/?skipboot'});
   const evaluate=async expression=>{const value=await browser.cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(value.exceptionDetails)throw Error(value.exceptionDetails.exception?.description||value.exceptionDetails.text);return value.result.value;};
-  let ready=false;for(let i=0;i<300&&!ready;i++){await sleep(100);ready=await evaluate('typeof AdaptiveNLU!=="undefined" && typeof handleUser==="function"').catch(()=>false);}
+  let ready=false;for(let i=0;i<300&&!ready;i++){await sleep(100);ready=await evaluate('typeof AdaptiveNLU!=="undefined" && typeof Agent!=="undefined" && typeof ManagedBrowserPage!=="undefined" && typeof handleUser==="function"').catch(()=>false);}
   const diagnostic=ready?'':await evaluate('JSON.stringify({url:location.href,ready:document.readyState,title:document.title,adaptive:typeof AdaptiveNLU,chat:typeof handleUser})').catch(error=>error.message);
   a.equal(ready,true,'chat fixture failed to load: '+diagnostic);a.equal(await evaluate('typeof document.querySelector("#adaptiveConfigure").onclick'), 'function');
   const result=await evaluate(`(async()=>{
@@ -74,7 +74,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   })()`);
   a.deepEqual(cancellation,{sameAction:true,sameTimers:true,receipts:0,approval:false},'negation leaves actions and receipts alone and rejects a pending approval');
   const form = await evaluate(`(async()=>{
-    const oldCall=callTool, oldGet=getJSON, oldSay=jarvisSay;
+    const oldCall=callTool, oldGet=getJSON, oldSay=jarvisSay, oldDeliver=deliver;
     const events=[];
     let open=false, resultMessage, applied=0;
     const find=(root,label)=>[...root.querySelectorAll('button')].find(button=>button.textContent===label);
@@ -98,20 +98,29 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       open=true;
       const inspect=await ManagedBrowserPage.command('inspect the Google Form');
       const before=events.slice();
-      const complete=await ManagedBrowserPage.command('complete the Google Form');
+      let complete, intent;
+      deliver=async (result, route)=>{complete=result;intent=route.intent;};
+      await handleUser('the Google Form is open, fill it in please','text');
+      const requestedOpenTab=intent==='GOOGLE_FORM' && !!complete.extraNode.querySelector('input[type=url]');
+      await handleUser('complete the Google Form','text');
       for(let i=0;i<100&&!complete.extraNode.textContent.includes('Filled and verified');i++)await new Promise(resolve=>setTimeout(resolve,10));
       const filledStatus=complete.extraNode.textContent;
       const beforeSubmit=events.slice();
+      find(inspect.extraNode,'Fill remaining answers').click();
+      const staleCardDidNothing=events.length===beforeSubmit.length;
       find(complete.extraNode,'Review submission').click();
       for(let i=0;i<100&&!resultMessage;i++)await new Promise(resolve=>setTimeout(resolve,10));
       const chatInputs=inspect.extraNode.querySelectorAll('textarea,input,select').length;
-      return {link:!!ask.extraNode.querySelector('input[type=url]'),before,applied,chatInputs,filledStatus,beforeSubmit,events,status:resultMessage};
-    }finally{callTool=oldCall;getJSON=oldGet;jarvisSay=oldSay;}
+      return {link:!!ask.extraNode.querySelector('input[type=url]'),before,applied,chatInputs,filledStatus,beforeSubmit,events,status:resultMessage,intent,staleCardDidNothing,requestedOpenTab};
+    }finally{callTool=oldCall;getJSON=oldGet;jarvisSay=oldSay;deliver=oldDeliver;}
   })()`);
   a.equal(form.link,true);
   a.deepEqual(form.before,['/browser/inspect']);
   a.equal(form.applied,1);
   a.equal(form.chatInputs,0);
+  a.equal(form.intent,'GOOGLE_FORM');
+  a.equal(form.requestedOpenTab,true,'an open-tab request gives connection guidance instead of filling the isolated browser');
+  a.equal(form.staleCardDidNothing,true);
   a.match(form.filledStatus,/Filled and verified 1 answer in the Google Forms tab/);
   a.deepEqual(form.beforeSubmit,['/browser/inspect','/browser/inspect','/browser/inspect','/browser/form-auto-fill']);
   a.deepEqual(form.events.slice(-2),['/browser/inspect','/browser/form-submit']);

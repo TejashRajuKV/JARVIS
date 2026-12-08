@@ -28,7 +28,7 @@
   button.onclick=()=>void fn();
   return button;
  }
- let continueSubmission;
+ let continueSubmission, formSession = 0;
  function tabRequest(request) {
   if (typeof window.postMessage !== 'function' || !['http://localhost:3002','http://127.0.0.1:3002'].includes(window.location.origin))
    return Promise.resolve(null);
@@ -49,7 +49,7 @@
   if(!googleFormUrl(page.url)||new URL(page.url).hostname!=='docs.google.com')return null;
   return page;
  }
- async function readGoogleForm({ autoFill=false, selectedTab=null }={}) {
+ async function readGoogleForm({ autoFill=false, selectedTab=null, session=formSession }={}) {
   const page=selectedTab||await inspectGoogleForm();
   const inspect=selectedTab ? ()=>tabRequest({op:'inspect',key:page.key}) : inspectGoogleForm;
   if(!page)return null;
@@ -59,14 +59,18 @@
   const feedback=document.createElement('p');
   feedback.setAttribute('role','status');
   let working=false, active=true;
+  const epoch=store.get('jarvis.emergencyEpoch',-1);
+  const isCurrent=()=>active && session===formSession && epoch===store.get('jarvis.emergencyEpoch',-1);
+  const sameForm=latest=>latest && !latest.error && latest.url===page.url && !latest.handoff &&
+   (!selectedTab || latest.documentId===page.documentId);
   async function fillAnswers() {
-   if(!active||working||pendingApproval){toast(working ? 'Wait for JARVIS to finish filling the form.' : 'No active form is ready for submission.');return;}
+   if(!isCurrent()||working||pendingApproval){toast(working ? 'Wait for JARVIS to finish filling the form.' : 'Use the controls on the latest form reply.');return;}
     if(store.get('jarvis.emergencyStopped',false)){feedback.textContent='Emergency stop is active.';return;}
    working=true;
    feedback.textContent='Reading questions and filling answers in Google Forms…';
    try {
     const latest=await inspect();
-    if(!latest||latest.error||latest.url!==page.url||latest.handoff){
+    if(!isCurrent()||!sameForm(latest)){
      feedback.textContent=latest?.error || 'The form changed. Say “complete the Google Form” to read the current page.';
      return;
     }
@@ -75,7 +79,7 @@
      const observed=latest.controls.map(({value,...control})=>({...control, ...(value && {value:'filled'})}));
      const drafted=await callTool('/browser/tab-form-draft',{controls:observed});
      if(drafted.error){feedback.textContent=drafted.error;return;}
-     if(store.get('jarvis.emergencyStopped',false)){feedback.textContent='Emergency stop is active.';return;}
+     if(!isCurrent()||store.get('jarvis.emergencyStopped',false)){feedback.textContent='The form request was cancelled.';return;}
      result=await tabRequest({op:'fill',key:page.key,token:latest.token,drafts:drafted.drafts});
     }else result=await callTool('/browser/form-auto-fill',{token:latest.token});
     if(result.error){feedback.textContent=result.error;return;}
@@ -87,12 +91,12 @@
    finally{working=false;}
   }
   async function reviewSubmission() {
-   if(!active||working||pendingApproval)return;
+   if(!isCurrent()||working||pendingApproval)return;
    if(store.get('jarvis.emergencyStopped',false)){feedback.textContent='Emergency stop is active.';return;}
    working=true;
    try {
     const latest=await inspect();
-    if(!latest||latest.error||latest.url!==page.url||latest.handoff){
+    if(!isCurrent()||!sameForm(latest)){
      feedback.textContent=latest?.error || 'The form changed. Inspect the current form before submitting.';
      return;
     }
@@ -105,12 +109,13 @@
     let result;
     if(selectedTab){
      const approved=await askApproval('submit the reviewed Google Form',[latest.title || 'Google Form', latest.url],'browser');
-     if(!approved||store.get('jarvis.emergencyStopped',false))return;
+     if(!approved||!isCurrent()||store.get('jarvis.emergencyStopped',false))return;
      result=await tabRequest({op:'submit',key:page.key,token:latest.token});
-     if(!result.error)for(let i=0;i<16;i++){
-      if(store.get('jarvis.emergencyStopped',false))break;
+     for(let i=0;i<16;i++){
+      if(!isCurrent()||store.get('jarvis.emergencyStopped',false))break;
       await new Promise(resolve=>setTimeout(resolve,300));
       const receipt=await tabRequest({op:'receipt',key:page.key});
+      if(receipt?.error)break;
       if(receipt?.verified||receipt?.needsAnswers){result=receipt;break;}
      }
     }else result=await callTool('/browser/form-submit',{token:latest.token});
@@ -133,15 +138,18 @@
    extraNode.append(formButton('Review submission',reviewSubmission));
   extraNode.append(feedback);
   if(autoFill)void fillAnswers();
-  return {text:'I’ll work in the Google Forms tab. Review the answers there and complete any blanks before submitting.',extraNode};
+  return {text:'Google Form: **'+(page.title || 'Untitled form')+'**. Review the answers in its tab and complete any blanks before submitting.',extraNode};
  }
  function linkRequest(knownLink, reason='') {
+  const session=formSession, epoch=store.get('jarvis.emergencyEpoch',-1);
+  const isCurrent=()=>session===formSession && epoch===store.get('jarvis.emergencyEpoch',-1);
   const extraNode=document.createElement('div'),field=document.createElement('input');
   field.type='url';field.placeholder='https://forms.gle/…';field.setAttribute('aria-label','Google Form link');
   if(knownLink)field.value=knownLink;
   let opening=false;
   extraNode.append(field,formButton('Review opening Google Form',async()=>{
    if(opening)return;
+   if(!isCurrent()){toast('Use the controls on the latest form reply.');return;}
    const url=googleFormUrl(field.value.trim());
    if(!url){toast('Paste the respondent link from Google Forms.',true);return;}
    if(store.get('jarvis.emergencyStopped',false)){toast('Emergency stop is active.',true);return;}
@@ -153,29 +161,32 @@
      const enabled=await callTool('/browser/configure',{enabled:true});
      if(!enabled.enabled){if(enabled.error)jarvisSay({text:enabled.error,noPersona:true});return;}
     }
+    if(!isCurrent())return;
     const opened=await callTool('/browser/open',{url:url.href});
     if(opened.cancelled)return;
     if(opened.error){jarvisSay({text:opened.error,noPersona:true});return;}
-    const form=await readGoogleForm({autoFill:true});
+    if(!isCurrent())return;
+    const form=await readGoogleForm({autoFill:true,session});
     jarvisSay({...form,text:form?.text||'The page did not open a respondent form. Check it in the isolated browser.',noPersona:true,noTTS:true});
    } finally { opening=false; }
   }));
   return {text:(reason?reason+' ':'')+'Paste the Google Form link from your browser tab. I can open it in a separate browser and fill answers directly in that browser tab.',extraNode};
  }
  async function command(raw) {
-  const normalized=raw.trim().replace(/^(?:hey\s+)?jarvis[,\s]+/i,'');
+  const normalized=raw.trim().replace(/^(?:hey\s+)?(?:jarvis|friday)[,\s]+/i,'');
   const match=NLU.matchGoogleForm(normalized);
   if (/^(?:please )?(?:now )?submit (?:it|that|(?:the |this )?(?:google )?form)[.!]?$/i.test(normalized) && continueSubmission) {
    await continueSubmission();
    return {silent:true};
   }
   if(!match)return null;
+  const session=++formSession;
   continueSubmission=null;
   if(match[1])return linkRequest(match[1].replace(/[.!]+$/,''));
   const selectedTab=await tabRequest({op:'inspect'});
   if(selectedTab?.error)return {text:selectedTab.error};
-  if(selectedTab?.key)return readGoogleForm({selectedTab,autoFill:!/^\s*(?:(?:please|can you|could you)\s+)?(?:inspect|read)\b/i.test(normalized)});
-  if (selectedTab?.needsSelection || /\b(?:tab|this google form)\b/i.test(normalized))
+  if(selectedTab?.key)return readGoogleForm({selectedTab,session,autoFill:!/^\s*(?:(?:please|can you|could you)\s+)?(?:inspect|read)\b/i.test(normalized)});
+  if (selectedTab?.needsSelection || /\b(?:tab|open|this google form)\b/i.test(normalized))
    return linkRequest('','Select the open form using the JARVIS Google Forms extension, then ask again.');
   const browser=await getJSON('/browser/status');
   if(browser.enabled&&browser.running) {

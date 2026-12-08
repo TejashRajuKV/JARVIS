@@ -884,7 +884,7 @@ const NLU = (() => {
     return changed ? out : null;
   }
   const capabilityQuestion = text => /^(?:can|could|does|do|is|are) (?:this|my|the|your) (?:laptop|computer|pc|device)\b|^(?:how (?:do|can|should|would) i|how to)\b.*\b(?:screen|window|display)\b/i.test(text);
-  const matchGoogleForm = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:fill(?:\s+(?:out|in))?|finish|complete|inspect|read|help (?:me )?(?:fill(?: out)?|complete))\s+(?:the |this |my |a )?google\s+form(?:\s+tab)?|there(?:'s| is)\s+(?:a |the )?google\s+form(?:\s+tab)?[,.]?\s+(?:please\s+)?(?:fill(?:\s+out)?|complete|finish)\s+(?:it|that|the form))(?:\s+(https:\/\/\S+))?[.!?]*$/i.exec(String(text).trim());
+  const matchGoogleForm = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:fill(?:\s+(?:out|in))?|finish|complete|inspect|read|help (?:me )?(?:fill(?: out)?|complete))\s+(?:the |this |my |a )?google\s+form(?:\s+(?:tab|(?:in|on) (?:the |this |that |my )?(?:open |current )?(?:browser )?tab|(?:i have |that's )?open))?|(?:there(?:'s| is)\s+(?:a |the )?google\s+form(?:\s+tab)?|(?:the |this |my )?google\s+form(?:\s+tab)? is open)[,.]?\s+(?:please\s+)?(?:fill\s+(?:it|that|the form)\s+(?:out|in)|(?:fill(?:\s+(?:out|in))?|complete|finish)\s+(?:it|that|the form))(?:\s+please)?)(?:\s+(https:\/\/\S+))?[.!?]*$/i.exec(String(text).trim());
   const matchRoomStart = text => /^(?:(?:please|can you|could you)\s+)?(?:(?:watch|guard|monitor|keep an eye on)\s+(?:my|the)\s+room|(?:start|begin)\s+(?:the\s+)?room\s+(?:watch|guard)|room\s+watch\s+on)\s*[.!?]*$/i.test(text);
   function classify(norm, ctx) {
     const negation = classifyNegation(norm);
