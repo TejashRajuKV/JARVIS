@@ -145,4 +145,5 @@ function runPilot(output) {
   if (output) fs.writeFileSync(output, JSON.stringify({ trainingCount: training.length, report, rows }, null, 2) + '\n');
 }
 
-main();
+if (require.main === module) main();
+module.exports = { train, characterFeatures };

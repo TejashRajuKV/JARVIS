@@ -182,6 +182,16 @@ The review matched all 115 documented IDs to the inventory and verified that all
 
 ### Language comparison
 
+#### Offline form learning experiments
+
+Run `node scripts/form-learning.js` to print predictions and action traces as JSON. An optional path accepts a local JSON array of `[intent, phrase]` corrections. Supported labels are `GOOGLE_FORM`, `CONVERSATION`, `NEGATED`, and `USE_CHOICE`. The trainer deduplicates phrases, rejects conflicting labels, and drops the entire held-out conversation if one of its turns overlaps with training. It reads no chat history.
+
+- **Supervised intent.** On nine turns from five held-out fixture conversations, the text classifier scored 6/9, the learned candidate scored 8/9 with one wrong action, and the candidate with JARVIS's denial and help rules scored 9/9. The simulated choice resolver passed 3/3 cases, including an empty list. The rules score covers the text classifier before the app's existing context resolver.
+- **Self-supervised layout.** A masked-role model recovered 14 of 17 controls across three synthetic layouts, with one abstention. Labels came from the original role of each masked control. The most frequent role baseline recovered 3/17.
+- **Reinforcement learning.** A small Q-learning policy handled five held-out simulated form episodes. It clarified ambiguous tabs before filling, left review-only forms unsubmitted, and reported an unverified outcome when the receipt was missing.
+
+These small fixtures measure learning behavior locally. All three models run in the experiment script. Real browser outcomes and accuracy on independently collected commands remain to be measured.
+
 #### Google Forms workflow reliability
 
 | Stage | Score | Evidence |

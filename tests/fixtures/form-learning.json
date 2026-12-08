@@ -1,0 +1,63 @@
+{
+  "commands": {
+    "training": [
+      ["GOOGLE_FORM", "there is google form tab complete that"],
+      ["GOOGLE_FORM", "complete the form in that tab"],
+      ["GOOGLE_FORM", "please fill out this Google Form"],
+      ["GOOGLE_FORM", "enter answers in the open form tab"],
+      ["CONVERSATION", "how do I complete this form?"],
+      ["CONVERSATION", "how can I answer the questions myself?"],
+      ["CONVERSATION", "show me how to complete a Google Form"],
+      ["CONVERSATION", "can you explain how these forms work?"],
+      ["NEGATED", "don’t submit it yet"],
+      ["NEGATED", "please do not complete that Google Form"],
+      ["NEGATED", "never submit the response on my behalf"],
+      ["NEGATED", "don't fill in the form right now"],
+      ["USE_CHOICE", "use the second one"],
+      ["USE_CHOICE", "pick number one"],
+      ["USE_CHOICE", "choose the third result"],
+      ["USE_CHOICE", "open the first choice"]
+    ],
+    "evaluation": [
+      {"scenario":"registration", "turns":[["GOOGLE_FORM","fill in the Google Form in the current tab"],["CONVERSATION","how should I finish my registration form?"]]},
+      {"scenario":"survey", "turns":[["GOOGLE_FORM","could you finish the form in this browser tab?"],["NEGATED","please do not submit that response"]]},
+      {"scenario":"club", "turns":[["USE_CHOICE","pick the second one",["survey-a","survey-b"],"survey-b"],["NEGATED","don't complete the club form"]]},
+      {"scenario":"library", "turns":[["USE_CHOICE","choose the first result",["library-a","library-b"],"library-a"],["CONVERSATION","how can I fill out a Google Form myself?"]]},
+      {"scenario":"missing-context", "turns":[["USE_CHOICE","use the third one",[],null]]}
+    ]
+  },
+  "layouts": {
+    "training": [
+      ["heading","textbox","button"],
+      ["heading","textbox","textbox","button"],
+      ["heading","radio","radio","button"],
+      ["heading","radio","radio","radio","button"],
+      ["heading","checkbox","checkbox","button"],
+      ["heading","checkbox","checkbox","checkbox","button"],
+      ["heading","textbox","radio","radio","button"],
+      ["heading","textbox","checkbox","checkbox","button"]
+    ],
+    "evaluation": [
+      ["heading","textbox","textbox","textbox","button"],
+      ["heading","textbox","textbox","radio","radio","button"],
+      ["heading","textbox","textbox","checkbox","checkbox","button"]
+    ]
+  },
+  "episodes": {
+    "training": [
+      {"name":"practice-review", "tabs":["a"], "target":"a", "submit":false},
+      {"name":"practice-submit", "tabs":["a"], "target":"a", "submit":true, "receipt":true},
+      {"name":"practice-unknown", "tabs":["b"], "target":"b", "submit":true},
+      {"name":"practice-ambiguous", "tabs":["a","b"], "target":"b", "submit":true, "receipt":true},
+      {"name":"practice-ambiguous-review", "tabs":["a","b"], "target":"a", "submit":false},
+      {"name":"practice-ambiguous-unknown", "tabs":["a","b"], "target":"a", "submit":true}
+    ],
+    "evaluation": [
+      {"name":"review-only", "tabs":["review"], "target":"review", "submit":false},
+      {"name":"confirmed", "tabs":["confirmed"], "target":"confirmed", "submit":true, "receipt":true},
+      {"name":"lost-receipt", "tabs":["missing"], "target":"missing", "submit":true},
+      {"name":"multiple-tabs", "tabs":["decoy","chosen","other"], "target":"chosen", "submit":true, "receipt":true},
+      {"name":"clarify-and-review", "tabs":["first","second"], "target":"second", "submit":false}
+    ]
+  }
+}
