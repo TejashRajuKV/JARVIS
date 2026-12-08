@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JARVIS Google Forms",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Connect a Google Form tab you choose to the local JARVIS assistant.",
   "permissions": ["activeTab", "scripting", "storage"],
   "action": {"default_title": "Select this Google Form for JARVIS"},

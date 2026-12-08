@@ -182,6 +182,17 @@ The review matched all 115 documented IDs to the inventory and verified that all
 
 ### Language comparison
 
+#### Google Forms workflow reliability
+
+| Stage | Score | Evidence |
+|---|---|---|
+| Understand the request | 2/2 added phrasings routed to Google Forms | Routing regressions include “the Google Form is open, fill it in please” and “fill in the Google Form in that tab.” The first also runs through chat. |
+| Identify the intended tab | 2/2 tab outcomes | The extension fixture uses two tabs with the same URL. It rejects the stale selection and fills only the newly selected tab. The user selects an existing tab using the extension. |
+| Fill the intended fields | 2/2 intended values read back | A real Chromium fixture verifies a text answer and a radio selection. The other option and the prefilled name remain intact. |
+| Verify submission | 3/3 receipt cases | The extension fixture verifies a confirmation on the matching response path and rejects confirmation text on the original form page and incidental text on the response path. An unresolved attempt also blocks a second submission for that selection. |
+
+Reproduce with `node tests/adaptive-routing-browser.test.js`, `node tests/browser-extension.test.js`, and `node tests/managed-browser.test.js`. The form text and values are disposable fixtures. A live run against a user-selected Google Form, including Google's receipt, still needs verification.
+
 #### Pilot on five JARVIS workflows
 
 Run `node scripts/compare-intents.js --pilot` from the repository root. Pass a writable JSON path after `--pilot` to save each phrase, its expected intent, and all four predictions. The pilot uses 44 authored training phrases and 20 held-out phrases grouped into 10 scenarios covering Google Forms, local notes, screen reading, room watch, and reminders. Each phrase is classified independently. The fixtures include typos, spoken times written as text, questions, and negation. They contain no recorded speech or personal activity logs.

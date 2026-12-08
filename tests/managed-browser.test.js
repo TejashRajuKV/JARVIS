@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('./lib/assertions')('managed-browser');
-const {createBrowser,webUrl,binaries}=require('../managed-browser');
+const {createBrowser,webUrl,binaries,launchBrowser}=require('../managed-browser');
+const {observeDom,actDom}=require('../browser-extension/form-dom');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http=require('node:http');
 (async()=>{
  for(const url of ['file:///etc/passwd','javascript:alert(1)','https://user:pass@example.com'])assert.throws(()=>webUrl(url),/HTTP/);
@@ -110,6 +111,27 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http
   const before=await browser.inspect();control.stop();control.resume();
   await assert.rejects(()=>browser.action({token:before.token,controlId:before.controls[0].id,action:'click'}),/Inspect/);
   assert.equal(browser.status().running,false);
+  const dom = await launchBrowser({root,headless:true});
+  try {
+   const frame = (await dom.cdp.send('Page.getFrameTree')).frameTree.frame.id;
+   await dom.cdp.send('Page.setDocumentContent',{frameId:frame,html:
+    '<label>What is 2 plus 2?<input id="math"></label><label>Your name<input id="name" value="Keep me"></label>'+
+    '<fieldset><legend>Which planet is red?</legend><label><input id="mars" name="planet" type="radio">Mars</label>'+
+    '<label><input id="earth" name="planet" type="radio">Earth</label></fieldset>'});
+   const evaluate = async expression => {
+    const result = await dom.cdp.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});
+    if(result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result.value;
+   };
+   const snapshot = await evaluate('('+observeDom.toString()+')("fixture-dom")');
+   const id = name => snapshot.controls.find(control=>control.name===name).id;
+   const fill = {action:'form-fill',token:'fixture-dom',changes:[
+    {id:id('What is 2 plus 2?'),kind:'text',value:'4'},{id:id('Mars'),kind:'option'},
+   ]};
+   assert.deepEqual(await evaluate('('+actDom.toString()+')('+JSON.stringify(fill)+')'),{verified:true,matched:2,total:2});
+   assert.deepEqual(await evaluate('[document.querySelector("#math").value,document.querySelector("#mars").checked,document.querySelector("#earth").checked,document.querySelector("#name").value]'),
+    ['4',true,false,'Keep me']);
+  } finally { dom.close(); }
   assert.report();
  }finally{browser.close();await new Promise(resolve=>server.close(resolve));await new Promise(resolve=>setTimeout(resolve,1000));for(let i=0;i<5;i++){try{fs.rmSync(root,{recursive:true,force:true});break;}catch{await new Promise(resolve=>setTimeout(resolve,200));}}}
 })().catch(error=>{console.error(error);process.exitCode=1;});

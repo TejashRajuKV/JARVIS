@@ -43,25 +43,29 @@ async function operate(request) {
   if (request.op === 'receipt') {
     const pendingSubmission = (await chrome.storage.session.get(submissionKey))[submissionKey];
     if (!pendingSubmission || pendingSubmission.key !== selected.key) throw Error('No submission is awaiting verification.');
-    return (await run(selected.id, expectedPath => ({
+    const receipt = (await run(selected.id, (expectedPath, formUrl) => ({
       verified: location.origin === 'https://docs.google.com' && location.pathname === expectedPath &&
-        /your response has been recorded|submit another response|response submitted/i.test(document.body?.innerText || ''),
-      needsAnswers: !!document.querySelector('[aria-invalid="true"],:invalid:not(form)'),
-    }), [pendingSubmission.path])).result;
+        (document.body?.innerText || '').split(/\r?\n/).some(line=>
+          /^(?:your response has been recorded\.?|submit another response|response submitted\.?)$/i.test(line.trim())),
+      needsAnswers: location.href === formUrl && [...document.querySelectorAll('[aria-invalid="true"],input:invalid,textarea:invalid,select:invalid')]
+        .some(element=>element.getClientRects().length > 0),
+    }), [pendingSubmission.path, selected.url])).result;
+    if (receipt.needsAnswers) await chrome.storage.session.remove(submissionKey);
+    return receipt;
   }
   const tab = await chrome.tabs.get(selected.id);
   if (!isForm(tab.url) || tab.url !== selected.url) throw Error('The selected form changed or closed. Select the current form again.');
   if (request.op === 'inspect') {
     const token = crypto.randomUUID();
     const { result, documentId } = await run(tab.id, observeDom, [token]);
-    if (result.url !== selected.url) throw Error('The selected form changed.');
+    if (!documentId || result.url !== selected.url) throw Error('The selected form changed.');
     const controls = result.controls.map(({id, enabled, type, inputType, role, name}) => ({
       id, enabled, type, inputType, role, submit: /^submit$/i.test(name),
     }));
     await chrome.storage.session.set({[inspectionKey]:{
       token, documentId, controls, handoff:result.handoff, key:selected.key, expires:Date.now() + 120000,
     }});
-    return { ...result, key: selected.key };
+    return { ...result, key: selected.key, documentId };
   }
   const observed = (await chrome.storage.session.get(inspectionKey))[inspectionKey];
   if (!observed || observed.key !== selected.key || observed.token !== request.token ||
@@ -79,6 +83,8 @@ async function operate(request) {
     if (!changes.length) return { matched: 0, total: 0, verified: true };
     action = { action: 'form-fill', changes };
   } else if (request.op === 'submit') {
+    const pending = (await chrome.storage.session.get(submissionKey))[submissionKey];
+    if (pending?.key === selected.key) throw Error('A submission was already attempted. Check the selected tab before trying again.');
     const submit = observed.controls.filter(c => c.enabled &&
       (c.inputType === 'submit' || (c.type === 'button' || c.role === 'button') && c.submit));
     if (submit.length !== 1) throw Error('Open the final form page with one Submit button.');
@@ -87,12 +93,11 @@ async function operate(request) {
   const latest = (await chrome.storage.session.get(selections))[selections];
   if (latest?.key !== selected.key) throw Error('A different form was selected. Ask JARVIS to read it again.');
   await chrome.storage.session.remove(inspectionKey);
+  // Record the attempt before dispatch. If navigation interrupts the reply, do not send a second click.
+  if (request.op === 'submit') await chrome.storage.session.set({[submissionKey]:{
+    key:selected.key, path:new URL(selected.url).pathname.replace(/\/viewform\/?$/, '/formResponse'),
+  }});
   const { result } = await run(tab.id, actDom, [{ ...action, token: request.token }], observed.documentId);
-  if (request.op === 'submit' && result.attempted) {
-    await chrome.storage.session.set({[submissionKey]:{
-      key:selected.key, path:new URL(selected.url).pathname.replace(/\/viewform\/?$/, '/formResponse'),
-    }});
-  }
   return result;
 }
 
