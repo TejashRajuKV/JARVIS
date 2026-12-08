@@ -9,6 +9,7 @@
     "test": "node tests/run-all.js",
     "test:live": "node tests/live.test.js",
     "test:report": "node tests/report.js",
+    "learn": "node scripts/jarvis-learning.js",
     "test:phonehub": "node tests/phonehub-auth.test.js",
     "test:phonehub-gateway": "node tests/phonehub-gateway.test.js",
     "test:phonehub-android": "node tests/phonehub-android.test.js",

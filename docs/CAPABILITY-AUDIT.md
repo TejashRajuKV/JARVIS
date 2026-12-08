@@ -182,6 +182,28 @@ The review matched all 115 documented IDs to the inventory and verified that all
 
 ### Language comparison
 
+#### JARVIS-wide learning benchmark
+
+Run `npm run --silent learn` for the JSON report. Pass `-- path/to/local-examples.json` to add explicitly chosen corrections and labeled action outcomes. The runner reads the supplied file locally and uses the repository's command examples, regressions, and workflow fixtures. It does not import chat history or connect to JARVIS's running tools.
+
+```json
+{
+  "corrections": [{"intent": "SEARCH_FILES", "text": "dig up my operating systems notes"}],
+  "sessions": [{"events": [["SEARCH_FILES", "clarify"], ["SEARCH_FILES", "verified"]]}]
+}
+```
+
+Outcomes are `clarify`, `review`, `verified`, `failed`, or `unverified`. Use `verified` only when the tool's expected result was observed. Keep personal content out of shared example files.
+
+| Method | What was measured | Baseline result |
+|---|---|---|
+| Supervised | Trained on 393 distinct examples across 187 intents. Compared the existing router with the learned candidate on 230 phrases across 49 evaluated intents after removing exact normalized training overlaps. | Rules 222/230 with zero wrong action predictions. The learned candidate scored 104/230 with 62 wrong action predictions. Adding denial and help rules scored 113/230 with 57 wrong action predictions. |
+| Unsupervised | Grouped 16 workflow sequences by shared intent and outcome events, without using workflow names to build groups. | 13 groups. The report lists the shared patterns and their members for inspection. |
+| Self-supervised | Predicted the next observed outcome while holding out each entire workflow sequence. | 7/25 correct and 16 abstentions. The most-frequent-outcome baseline scored 18/25. |
+| Reinforcement | Trained a tabular policy in a simulator and evaluated nine named task scenarios. | All nine reached the expected terminal outcome. The simulated policy stopped on denied approval and emergency stop, and reported missing evidence as unverified. |
+
+The report lists all 115 inventory entries through its coverage summary. Workflow fixtures directly represent 35 entries. The remaining 80 need direct workflow fixtures. The learned models run locally in the benchmark, and the outcome simulations use scripted environments. Live task success remains to be measured.
+
 #### Offline form learning experiments
 
 Run `node scripts/form-learning.js` to print predictions and action traces as JSON. An optional path accepts a local JSON array of `[intent, phrase]` corrections. Supported labels are `GOOGLE_FORM`, `CONVERSATION`, `NEGATED`, and `USE_CHOICE`. The trainer deduplicates phrases, rejects conflicting labels, and drops the entire held-out conversation if one of its turns overlaps with training. It reads no chat history.

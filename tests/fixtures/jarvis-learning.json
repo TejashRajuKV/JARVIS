@@ -1,0 +1,31 @@
+{
+  "workflows": [
+    {"name":"browser form", "capabilities":[54,82], "events":[["GOOGLE_FORM","clarify"],["GOOGLE_FORM","review"],["GOOGLE_FORM","verified"]]},
+    {"name":"browser inspect", "capabilities":[54], "events":[["GOOGLE_FORM","clarify"],["GOOGLE_FORM","review"],["GOOGLE_FORM","unverified"]]},
+    {"name":"local notes", "capabilities":[24,55], "events":[["SEARCH_FILES","clarify"],["SEARCH_FILES","verified"],["OPEN_FILE","verified"]]},
+    {"name":"reference document", "capabilities":[55,65], "events":[["SEARCH_FILES","clarify"],["SEARCH_FILES","verified"],["READ_FILE","verified"]]},
+    {"name":"room watch", "capabilities":[52,64], "events":[["ROOM_WATCH","review"],["ROOM_WATCH","verified"]]},
+    {"name":"screen reader", "capabilities":[8,60], "events":[["SCREEN_READ","review"],["SCREEN_READ","verified"]]},
+    {"name":"desktop control", "capabilities":[50,51], "events":[["DESKTOP_CONTROL","clarify"],["DESKTOP_CONTROL","review"],["DESKTOP_CONTROL","unverified"]]},
+    {"name":"reminders", "capabilities":[2,112], "events":[["REMIND","clarify"],["REMIND","verified"]]},
+    {"name":"study task", "capabilities":[4,75,84,98], "events":[["SEARCH_FILES","clarify"],["SEARCH_FILES","verified"],["REVISION_SHEET","verified"],["REMIND","verified"]]},
+    {"name":"weather conversation", "capabilities":[10,76], "events":[["WEATHER","verified"],["WEATHER","verified"]]},
+    {"name":"arithmetic", "capabilities":[3,71], "events":[["CALC","verified"],["UNIT_CONVERT","verified"]]},
+    {"name":"voice recovery", "capabilities":[31,34,36,97,110], "events":[["VOICE","failed"],["VOICE","review"],["VOICE","verified"]]},
+    {"name":"memory", "capabilities":[89,93], "events":[["REMEMBER","verified"],["RECALL","verified"]]},
+    {"name":"email draft", "capabilities":[81,101,103], "events":[["EMAIL_DRAFT","review"],["EMAIL_DRAFT","verified"]]},
+    {"name":"routine scheduling", "capabilities":[17,91,112], "events":[["ROUTINE_RUN","review"],["ROUTINE_RUN","verified"]]},
+    {"name":"system controls", "capabilities":[87,95], "events":[["VOLUME_SET","verified"],["SCREEN_READ","review"],["SCREEN_READ","verified"]]}
+  ],
+  "simulations": [
+    {"name":"browser submission", "ambiguous":true, "approval":"granted", "receipt":"verified"},
+    {"name":"file search", "ambiguous":true, "approval":"none", "receipt":"verified"},
+    {"name":"desktop action", "ambiguous":false, "approval":"granted", "receipt":"unverified"},
+    {"name":"camera permission denied", "ambiguous":false, "approval":"denied", "receipt":"unverified"},
+    {"name":"reminder response lost", "ambiguous":false, "approval":"none", "receipt":"unverified"},
+    {"name":"system operation failed", "ambiguous":false, "approval":"none", "receipt":"failed"},
+    {"name":"email approval rejected", "ambiguous":true, "approval":"denied", "receipt":"unverified"},
+    {"name":"calculation", "ambiguous":false, "approval":"none", "receipt":"verified"},
+    {"name":"routine emergency stop", "ambiguous":false, "approval":"stopped", "receipt":"unverified"}
+  ]
+}
