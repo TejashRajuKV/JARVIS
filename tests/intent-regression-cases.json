@@ -12,5 +12,7 @@
   [["NEGATED"], ["Jarvis, please don't read what's on the screen", "don't begin monitoring my room", "do not complete that Google Form"]],
   [["CONVERSATION"], ["how do I read what's on my screen with a screen reader?"]],
   [["SEARCH_FILES"], ["could you dig up my exam notes"]],
-  [["CONVERSATION"], ["how do I watch my room?", "how do I complete the Google Form?"]]
+  [["CONVERSATION"], ["how do I watch my room?", "how do I complete the Google Form?", "how do I complete this form?"]],
+  [["GOOGLE_FORM"], ["complete the form in that tab"]],
+  [["NEGATED"], ["don’t submit it yet"]]
 ]

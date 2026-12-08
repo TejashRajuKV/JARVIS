@@ -100,7 +100,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
       const before=events.slice();
       let complete, intent;
       deliver=async (result, route)=>{complete=result;intent=route.intent;};
-      await handleUser('the Google Form is open, fill it in please','text');
+      await handleUser('complete the form in that tab','text');
       const requestedOpenTab=intent==='GOOGLE_FORM' && !!complete.extraNode.querySelector('input[type=url]');
       await handleUser('complete the Google Form','text');
       for(let i=0;i<100&&!complete.extraNode.textContent.includes('Filled and verified');i++)await new Promise(resolve=>setTimeout(resolve,10));
