@@ -69,8 +69,14 @@ const store = (() => {
     keys.forEach(k => { if (MERGE_KEYS.test(k) && pending[k] !== null) { const ids = idsOf(pending[k]); if (ids) { before[k] = synced[k]; synced[k] = ids; seq[k] = (sentSeq[k] = (sentSeq[k] || 0) + 1); } } });
     const body = '{"src":' + JSON.stringify(TAB_ID) + ',"set":{' + keys.map(k => JSON.stringify(k) + ':' + (pending[k] === null ? 'null' : pending[k])).join(',') + '},"base":' + JSON.stringify(base) + '}';
     keys.forEach(k => delete pending[k]);
-    if (beacon && navigator.sendBeacon && body.length < 60000) navigator.sendBeacon('api/state', new Blob([body], { type: 'application/json' }));
-    else fetch('api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 })
+    // sendBeacon can refuse a payload when its queue is full. In that case we
+    // must fall back to a keepalive fetch rather than silently discarding edits.
+    let queued = false;
+    if (beacon && navigator.sendBeacon && body.length < 60000) {
+      try { queued = navigator.sendBeacon('api/state', new Blob([body], { type: 'application/json' })); }
+      catch (error) { console.warn('state beacon unavailable:', error.message); }
+    }
+    if (!queued) fetch('api/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 })
       .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json().catch(() => ({})); })
       .then(j => {
         // acknowledged: the server now holds what was sent — or, for a list another tab changed meanwhile, that list combined with the other tab's items, which this tab now takes
@@ -1109,12 +1115,16 @@ async function neuralClip(clean, l, rate, signal) {
 function playClip(url, rejectOnError = false) { // The queue owns playback order.
   return new Promise((res, reject) => {
     const a = new Audio(url); ttsAudio = a;
+    let finished = false;
     const pulse = setInterval(() => { speechPulse = .6 + Math.random() * .4; }, 160);
     const finish = error => {
+      if (finished) return; // pause/end/error can fire together; revoke only once.
+      finished = true;
       clearInterval(pulse); URL.revokeObjectURL(url); if (ttsAudio === a) ttsAudio = null;
       if (error && rejectOnError) reject(error); else res();
     };
-    a.onended = a.onpause = () => finish();
+    a.onended = () => finish();
+    a.onpause = () => finish(); // Stop resolves the queued playback without starting a fallback.
     a.onerror = () => finish(new Error('Audio could not be played.'));
     a.play().catch(finish);
   });
@@ -1199,6 +1209,7 @@ async function playEmotion(clean, { emotion, rate }) {
   const controller = new AbortController();
   emotionPlayback = controller;
   const { signal } = controller;
+  const voiceVersion = emotionModeVersion;
   engine('tts', true);
   try {
     if (!settings.emotionMode || !settings.tts) return;
@@ -1216,14 +1227,14 @@ async function playEmotion(clean, { emotion, rate }) {
       }
       if (!response.headers.get('content-type')?.includes('audio/wav')) throw new Error('Rumik did not return playable audio.');
       const clip = await response.blob();
-      if (signal.aborted) return;
+      if (signal.aborted || voiceVersion !== emotionModeVersion || !settings.emotionMode) return;
       const first = (clean.match(/^[^.!?।]{1,110}[.!?।]?/) || [clean])[0];
       lastSpoken = { text: clean, at: Date.now() };
       stateMsg.textContent = first; stateMsg.classList.add('caption'); markLang(stateMsg, first);
       await playClip(URL.createObjectURL(clip), true);
-      if (!signal.aborted) $('#emotionVoiceNote').textContent = 'Rumik generated this reply locally.';
+      if (!signal.aborted && voiceVersion === emotionModeVersion && settings.emotionMode) $('#emotionVoiceNote').textContent = 'Rumik generated this reply locally.';
     } catch (error) {
-      if (!signal.aborted) {
+      if (!signal.aborted && voiceVersion === emotionModeVersion && settings.emotionMode && settings.tts) {
         const detail = error.message || 'Expressive audio is unavailable.';
         $('#emotionVoiceNote').textContent = detail + ' Using the standard voice.';
         log('warn', 'Emotion Mode: ' + detail);

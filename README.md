@@ -1656,7 +1656,7 @@ Opt-in checks on the real laptop — sets volume and brightness and opens/closes
 npm run test:live
 ```
 
-The runner discovers `tests/*.test.js` and excludes the separate opt-in `live.test.js`. The current tree contains 147 automated suites. See the [capability audit](docs/CAPABILITY-AUDIT.md) and [implementation progress](docs/IMPLEMENTATION-PROGRESS.md) for test evidence and live prerequisites.
+The runner discovers `tests/*.test.js` and excludes the separate opt-in `live.test.js`. See the [capability audit](docs/CAPABILITY-AUDIT.md) and [implementation progress](docs/IMPLEMENTATION-PROGRESS.md) for test evidence and live prerequisites.
 
 ### Learning and workflow benchmarks
 

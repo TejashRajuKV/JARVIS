@@ -37,7 +37,7 @@ const checks = [
   ['background notifications use a network-constrained 15-minute worker', /PeriodicWorkRequestBuilder<PhoneHubNotificationWorker>\(15, TimeUnit\.MINUTES\)/.test(worker) && /NetworkType.CONNECTED/.test(worker)],
   ['background worker suppresses initial historical notification spam', /if \(previous == null\)/.test(worker) && /if \(!foundPrevious\)/.test(worker)],
   ['notification permission is declared and requested on Android 13+', /POST_NOTIFICATIONS/.test(manifest) && /requestPermissions/.test(activity)],
-  ['CI workflow builds and uploads a debug APK', workflow.includes('assembleDebug') && workflow.includes('upload-artifact@v4')],
+  ['CI workflow builds and uploads a debug APK', workflow.includes('assembleDebug') && /uses:\s*actions\/upload-artifact@v[4-9]\b/.test(workflow)],
   ['no trust-all TLS manager or hostname-verifier override', !/TrustAll|X509TrustManager|HostnameVerifier|hostnameVerifier\s*=/.test(client)]
 ];
 

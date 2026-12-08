@@ -46,8 +46,20 @@ self.addEventListener('fetch', e => {
   // Network-first: edits to the app show up on the next load; the cache only answers when the backend is unreachable.
   e.respondWith(
     fetch(req).then(res => {
-      if (res && res.ok && res.type === 'basic') { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
+      if (res && res.ok && res.type === 'basic') {
+        const copy = res.clone();
+        const storing = caches.open(VERSION).then(c => c.put(req, copy)).catch(() => {});
+        // Keep the worker alive until the offline copy has actually been written.
+        if (typeof e.waitUntil === 'function') e.waitUntil(storing);
+      }
       return res;
-    }).catch(() => caches.match(req, { ignoreSearch: true }).then(hit => hit || caches.match('index.html')))
+    }).catch(async () => {
+      const cached = await caches.match(req, { ignoreSearch: true });
+      if (cached) return cached;
+      // Only navigations may receive the HTML shell. Returning index.html for a
+      // missing JS/CSS/image request causes MIME failures and hides the real error.
+      if (req.mode === 'navigate') return (await caches.match('index.html')) || Response.error();
+      return Response.error();
+    })
   );
 });

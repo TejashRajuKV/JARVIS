@@ -218,7 +218,14 @@ async function main() {
     assert.equal(released.profiles.find(p => p.id === 'mark-17').available, true);
     fs.writeFileSync(path.join(app.sandbox, 'release.txt'), 'fixture');
     const exact = await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-17', text: 'find file "release.txt"' });
+    assert.equal(exact.status, 200, 'Mark 17 exact-file endpoint failed: ' + JSON.stringify({ status: exact.status, body: exact.json }));
+    assert.ok(exact.json.result && typeof exact.json.result.text === 'string', 'Mark 17 returned no verified result: ' + JSON.stringify(exact.json));
     assert.match(exact.json.result.text, /release\.txt\n7 bytes$/);
+    if (process.platform === 'win32') {
+      const caseFolded = await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-17', text: 'find file "RELEASE.TXT"' });
+      assert.equal(caseFolded.status, 200, 'Windows file names must be case-insensitive: ' + JSON.stringify(caseFolded.json));
+      assert.match(caseFolded.json.result.text, /release\.txt\n7 bytes$/i);
+    }
     assert.equal((await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-17', text: 'windows' })).status, 400);
     for (const text of ['calculate 2 + 3 * 4', 'what time is it?', 'what is the date today?']) {
       const reply = await app.post('/api/marks/run', { id: randomUUID(), profileId: 'mark-22', text });
