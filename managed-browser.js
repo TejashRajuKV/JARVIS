@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawn,spawnSync}=require('node:child_process');
 const {createApprovals}=require('./approvals');
 const { draftForm }=require('./form-answers');
-const { observeDom, actDom }=require('./browser-extension/form-dom');
+const { observeDom, actDom, readFormReceipt }=require('./browser-extension/form-dom');
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const binaries=()=>[process.env.JARVIS_BROWSER,'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe','C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','/usr/bin/chromium','/usr/bin/google-chrome'].filter(Boolean);
 function webUrl(value) {
@@ -65,7 +65,8 @@ async function launchBrowser({root,headless=false,ownedProcesses}) {
 }
 function createBrowser({root,control,getConfig=()=>({}),saveConfig=()=>{},launch=launchBrowser,ownedProcesses,headless=false,now=Date.now,completeForm}) {
  let session=null,snapshot=null,contextId=null,acting=false,generation=0;const approvals=createApprovals({ttl:120000,now});
- function close(){generation++;snapshot=null;contextId=null;approvals.clear();const previous=session;session=null;previous?.close();return {success:true};}
+ const submissions=new Map();
+ function close(){generation++;snapshot=null;contextId=null;approvals.clear();submissions.clear();const previous=session;session=null;previous?.close();return {success:true};}
  control?.onStop(close);
  const enabled=()=>getConfig().managedBrowserEnabled===true;
  function check(){control?.assertRunning();if(!enabled())throw Error('Enable the isolated browser first.');}
@@ -122,8 +123,10 @@ function createBrowser({root,control,getConfig=()=>({}),saveConfig=()=>{},launch
   const isOption=row=>['radio','checkbox'].includes(row.role||row.inputType);
   const isText=row=>row.type==='textarea'||row.type==='input'&&['text','email','tel','url','number'].includes(row.inputType);
   const label=row=>row.question||row.group||row.name;
-  let request, paths;
+  let request, paths, responsePath;
   if(submit){
+   responsePath=new URL(selected.url).pathname.replace(/\/viewform\/?$/,'/formResponse');
+   if(submissions.has(responsePath))throw Error('A submission was already attempted. Check the form before trying again.');
    const buttons=selected.controls.filter(row=>row.enabled&&(row.inputType==='submit'||(row.type==='button'||row.role==='button')&&/^submit$/i.test(row.name)));
    if(buttons.length!==1)throw Error('Open the final page with one Submit button.');
    request={token:selected.token,controlId:buttons[0].id,action:'form-submit'};
@@ -159,13 +162,13 @@ function createBrowser({root,control,getConfig=()=>({}),saveConfig=()=>{},launch
   const operation=control?.operation();
   acting=true;snapshot=null;
   try{
+   if(submit)submissions.set(responsePath,selected);
    const result=await evaluate(actDom,request);
    operation?.check();
    if(!submit){
     if(generated)await session.cdp.send('Page.bringToFront').catch(()=>{});
     return {success:true,...result};
    }
-   const expectedPath=new URL(selected.url).pathname.replace(/\/viewform\/?$/,'/formResponse');
    for(let i=0;i<12;i++){
     await pause(250);
     operation?.check();
@@ -173,13 +176,11 @@ function createBrowser({root,control,getConfig=()=>({}),saveConfig=()=>{},launch
      const tree=await session.cdp.send('Page.getFrameTree');
      const world=await session.cdp.send('Page.createIsolatedWorld',{frameId:tree.frameTree.frame.id,worldName:'jarvis-private'});
      contextId=world.executionContextId;
-     const outcome=await evaluate(()=>({url:location.href,text:(document.body?.innerText||'').slice(0,20000),
-      invalid:!!document.querySelector('[aria-invalid="true"],:invalid:not(form)')}));
-     const url=new URL(outcome.url);
-     if(url.hostname==='docs.google.com'&&url.pathname===expectedPath&&
-        !outcome.invalid&&/your response has been recorded|submit another response|response submitted/i.test(outcome.text))
-      return {success:true,verified:true};
-     if(outcome.invalid||/this is a required question/i.test(outcome.text))return {verified:false,needsAnswers:true};
+     const outcome=await evaluate(readFormReceipt,{formUrl:selected.url,responsePath});
+     if(outcome.verified||outcome.needsAnswers){
+      if(submissions.get(responsePath)===selected)submissions.delete(responsePath);
+      return outcome.verified ? {success:true,verified:true} : {verified:false,needsAnswers:true};
+     }
     }catch{}
    }
    return {success:true,verified:false};

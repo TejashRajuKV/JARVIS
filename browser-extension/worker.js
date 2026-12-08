@@ -43,13 +43,9 @@ async function operate(request) {
   if (request.op === 'receipt') {
     const pendingSubmission = (await chrome.storage.session.get(submissionKey))[submissionKey];
     if (!pendingSubmission || pendingSubmission.key !== selected.key) throw Error('No submission is awaiting verification.');
-    const receipt = (await run(selected.id, (expectedPath, formUrl) => ({
-      verified: location.origin === 'https://docs.google.com' && location.pathname === expectedPath &&
-        (document.body?.innerText || '').split(/\r?\n/).some(line=>
-          /^(?:your response has been recorded\.?|submit another response|response submitted\.?)$/i.test(line.trim())),
-      needsAnswers: location.href === formUrl && [...document.querySelectorAll('[aria-invalid="true"],input:invalid,textarea:invalid,select:invalid')]
-        .some(element=>element.getClientRects().length > 0),
-    }), [pendingSubmission.path, selected.url])).result;
+    const receipt = (await run(selected.id, readFormReceipt, [{
+      responsePath:pendingSubmission.path, formUrl:selected.url,
+    }])).result;
     if (receipt.needsAnswers) await chrome.storage.session.remove(submissionKey);
     return receipt;
   }

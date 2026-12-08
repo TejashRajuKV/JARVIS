@@ -94,4 +94,16 @@ async function actDom(request) {
   note:'The browser accepted the action; verify its effect before continuing.'};
 }
 
-if (typeof module !== 'undefined') module.exports = { observeDom, actDom };
+function readFormReceipt({ formUrl, responsePath }) {
+ const lines=(document.body?.innerText||'').slice(0,20000).split(/\r?\n/).map(line=>line.trim());
+ return {
+  verified: location.origin==='https://docs.google.com' && location.pathname===responsePath &&
+   lines.some(line=>/^(?:your response has been recorded\.?|submit another response|response submitted\.?)$/i.test(line)),
+  needsAnswers: location.href===formUrl && (
+   lines.some(line=>/^this is a required question\.?$/i.test(line)) ||
+   [...document.querySelectorAll('[aria-invalid="true"],input:invalid,textarea:invalid,select:invalid')]
+    .some(element=>element.getClientRects().length>0)),
+ };
+}
+
+if (typeof module !== 'undefined') module.exports = { observeDom, actDom, readFormReceipt };

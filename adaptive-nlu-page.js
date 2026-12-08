@@ -6,7 +6,16 @@ window.AdaptiveNLU=(()=>{
  const recent=[];
  const request=(path,body)=>fetch('/api/routing/'+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json'}:{},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(path==='resolve'?45000:15000)}).then(async r=>{const j=await r.json();if(!r.ok)throw Error(j.error||'Learning request failed');return j;});
  const send=(path,body)=>{queue=queue.catch(()=>{}).then(()=>request(path,body)).catch(()=>{});return queue;};
- async function refresh(){try{state=await request('status');const e=document.querySelector('#adaptiveEnabled'),h=document.querySelector('#adaptiveHistory');if(e)e.checked=state.enabled;if(h)h.checked=state.history;const status=document.querySelector('#adaptiveStatus');if(status)status.textContent=(state.index.ready?'Semantic index ready: '+state.index.count+' examples.':state.index.building?'Building semantic index: '+state.index.count+' examples.':state.index.error||'Semantic index has not been built.')+' Local history '+(state.history?'on':'off')+'; '+state.personalExamples+' confirmed personal examples.'+(state.weeklyReportReady?' Weekly review is ready.':'');}catch{}}
+ async function refresh(){try{state=await request('status');const e=document.querySelector('#adaptiveEnabled'),h=document.querySelector('#adaptiveHistory');if(e)e.checked=state.enabled;if(h)h.checked=state.history;const status=document.querySelector('#adaptiveStatus');if(status)status.textContent=(state.index.ready?'Semantic index ready: '+state.index.count+' examples.':state.index.building?'Building semantic index: '+state.index.count+' examples.':state.index.error||'Semantic index has not been built.')+' Local history '+(state.history?'on':'off')+'; '+state.personalExamples+' confirmed personal examples.'+(state.weeklyReportReady?' Weekly review is ready.':'')+trainedStatus(state.trainedNLU);}catch{}}
+ function trainedStatus(trained){
+  switch(trained?.state){
+   case 'installed': return ' Trained intent models installed.';
+   case 'loading': return ' Loading trained intent models.';
+   case 'ready': return ' Trained intent models ready ('+trained.models.map(name=>name.toUpperCase()).join(', ')+').';
+   case 'unavailable': return ' Trained intent models temporarily unavailable.';
+   default: return '';
+  }
+ }
  function begin(trace){if(!trace)return;trace.learningId||=crypto.randomUUID();active=trace;}
  function finish(trace){if(!trace)return;begin(trace);const item={id:trace.learningId,text:trace.said||'',intent:trace.intent||'CONVERSATION',confidence:trace.confidence||0,route:trace.decision?.route||trace.route||'',outcome:trace.learningOutcome||(/CONVERSATION|GREETING|PRESENCE/.test(trace.intent||'')?'answer':'unverified'),signals:trace.decision?.decisionSignals||{},at:Date.now()};
   if(state.history){send('record',item);for(const signal of trace.learningFeedback||[])send('feedback',{id:item.id,signal});trace.learningFeedback=[];if(last&&Date.now()-last.at<30000&&last.text!==item.text&&['failed','pending'].includes(last.outcome)){const a=new Set(last.text.toLowerCase().split(/\W+/).filter(x=>x.length>2)),b=item.text.toLowerCase().split(/\W+/).filter(x=>a.has(x));if(b.length>=2)send('feedback',{id:last.id,signal:'rephrase'});}recent.push(item);while(recent.length>20)recent.shift();last=item;}active=null;}
@@ -36,6 +45,12 @@ window.AdaptiveNLU=(()=>{
   if(result.kind==='ask'&&result.proposal){result={...result,kind:'tool',step:result.proposal,needsClarification:true};}
   if(result.kind==='ask'){pending={text,goal:pending?.goal||norm.original,epoch,expires:Date.now()+10*60000};return {text:result.ask,noPersona:true,noLocalize:true};}
   if(result.kind==='candidates'&&result.semantic?.confident){pending={text,epoch,expires:Date.now()+10*60000};return {text:'This sounds like '+result.semantic.candidates[0].intent.toLowerCase().replace(/_/g,' ')+'. Please restate it with the target and required details; no action has run.',noPersona:true};}
+  if(result.kind==='candidates'){
+   const hint=result.trained?.candidates?.[0]?.intent;
+   if(hint)pending=null;
+   if(hint==='WEATHER')return {text:'Did you want the weather? Try “weather in” followed by your city.',noPersona:true};
+   if(hint==='VOLUME_UP'||hint==='VOLUME_DOWN')return {text:'Did you mean the laptop volume? Try “turn the laptop volume '+(hint==='VOLUME_UP'?'up':'down')+'”.',noPersona:true};
+  }
   if(result.kind==='unavailable')return unavailable();
   if(result.kind==='chat' || (question&&result.kind==='candidates'))return answer();
   if(result.kind==='plan'){
@@ -51,7 +66,7 @@ window.AdaptiveNLU=(()=>{
   }
   if(result.kind!=='tool')return null;
   pending=null;const step=result.step,created=Date.now(),snapshot=JSON.stringify([step.tool,step.args]);let used=false;
-  if(trace){trace.intent=step.intent;trace.confidence=result.confidence;trace.route='semantic → structured router';trace.semantic=result.semantic;}
+  if(trace){trace.intent=step.intent;if(Number.isFinite(result.confidence))trace.confidence=result.confidence;trace.route=result.trained?'trained NLU → reviewed router':'semantic → structured router';trace.semantic=result.semantic;trace.trained=result.trained;}
   const id=trace?.learningId;const respond=out=>{if(state.history&&id){for(const signal of trace?.learningFeedback||[])send('feedback',{id,signal});if(trace)trace.learningFeedback=[];}const outcome=out?.runStatus||(out?.error?'failed':null);if(outcome&&state.history&&id){const item=recent.find(r=>r.id===id);if(item)item.outcome=['failed','partial'].includes(outcome)?'failed':outcome==='cancelled'?'cancelled':'unverified';send('feedback',{id,signal:'execution',outcome});}if(typeof jarvisSay==='function')jarvisSay(out);return out;};
   return {text:(result.needsClarification?'I’m not certain. Did you mean **':'I interpreted your request as **')+step.tool.replace(/_/g,' ')+'**.\n```json\n'+JSON.stringify(step.args,null,2)+'\n```\nReview this interpretation before it runs. Existing action permissions still apply.',noPersona:true,
    confirm:{yes:'REVIEWED — CONTINUE',no:'CANCEL',onConfirm:async()=>{try{

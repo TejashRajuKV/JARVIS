@@ -25,6 +25,13 @@ const a=require('./lib/assertions')('adaptive-nlu-page'),vm=require('node:vm'),f
  const confident={intent:'CREATE_FOLDER',confidence:.95},decision={confidence:.95,needsReview:false};client.reviewPolicy(confident,decision);a.equal(decision.needsReview,true,'intent-specific threshold requires review even for a safe tool');a.equal(confident.calibratedConfidence,.9);
  const low={confidence:.75,needsReview:false};client.reviewPolicy({intent:'OTHER',confidence:.9},low);a.equal(low.needsReview,true);
  const count=requests.length;await client.route(norm,{intent:'CREATE_FOLDER',confidence:.99},trace);a.equal(requests.length,count,'clear commands stay on the immediate path');
+ const originalFetch=box.fetch;
+ box.fetch=async()=>({ok:true,json:async()=>({kind:'candidates',trained:{candidates:[{intent:'WEATHER',models:['massive','slurp']}]}})});
+ const weatherNorm={original:'Should I pack an umbrella in Bengaluru today?',text:'should i pack an umbrella in bengaluru today'};
+ const hint=await client.route(weatherNorm,p,{});
+ a.ok(hint.text.includes('weather'));
+ a.equal(hint.confirm,undefined,'an intent hint cannot execute a tool');
+ box.fetch=originalFetch;
  const undo=require('../undo').createUndo({getTurnId:()=>trace.learningId});undo.push('fixture',async()=>'undone');const reversed=await undo.undo();a.equal(reversed.learningTurn,trace.learningId,'undo links to its originating turn instead of the newest unrelated chat');
  undo.setRun('AGT-20261120-001');undo.push('first',async()=>'done');undo.push('second',async()=>'done');const rolledBack=await undo.undoRun();a.equal(rolledBack.learningTurns.length,1,'whole-task undo deduplicates originating turns');a.equal(rolledBack.learningTurns[0],trace.learningId);
  box.fetch=async()=>{throw Error('fixture timeout');};const offline=await client.route(norm,p,trace);a.equal(offline.error,'ROUTING_UNAVAILABLE','transport failure asks safely rather than falling through to another model guess');a.equal(executed,1);

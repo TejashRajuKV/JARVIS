@@ -2,6 +2,7 @@
 const assert=require('./lib/assertions')('managed-browser');
 const {createBrowser,webUrl,binaries,launchBrowser}=require('../managed-browser');
 const {observeDom,actDom}=require('../browser-extension/form-dom');
+const vm=require('node:vm');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http=require('node:http');
 (async()=>{
  for(const url of ['file:///etc/passwd','javascript:alert(1)','https://user:pass@example.com'])assert.throws(()=>webUrl(url),/HTTP/);
@@ -22,26 +23,38 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http
   {id:'control-2',name:'Your name',type:'input',inputType:'text',enabled:true,value:''},
   {id:'control-3',name:'Submit',type:'button',inputType:'submit',enabled:true},
  ];
+ const responseUrl=formUrl.replace('viewform','formResponse');
  let filled=0,submitted=0,value='';
+ let currentUrl=formUrl,receiptUrl=responseUrl,receiptText='Your response has been recorded.',lostSubmissionReply=false;
  const form=createBrowser({root:'unused',getConfig:()=>config,control,
   completeForm:async request=>{
    assert.ok(request.messages[0].content.includes('2 plus 2'));
    assert.ok(!request.messages[0].content.includes('Your name'));
    return '{"answers":[{"id":"control-1","answer":"4"},{"id":"control-2","answer":"Invented"}]}';
   },
-  launch:async()=>({close(){},cdp:{async send(method,{expression}={}){
+  launch:async()=>({close(){},cdp:{async send(method,{expression,url}={}){
+   if(method==='Page.navigate'){currentUrl=url;return {};}
    if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'form'}}};
    if(method==='Page.createIsolatedWorld')return {executionContextId:1};
    if(method!=='Runtime.evaluate')return {};
-   let output={url:formUrl,ready:'complete'};
-   if(expression.includes('function observeDom'))output={url:formUrl,title:'Fixture',token:JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1)),
+   let output={url:currentUrl,ready:'complete'};
+   if(expression.includes('function observeDom'))output={url:currentUrl,title:'Fixture',token:JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1)),
     controls:formControls.map(row=>row.id==='control-1'?{...row,value}:{...row})};
+   const args=expression.includes('function actDom')||expression.includes('function readFormReceipt') ?
+    JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1)) : null;
    if(expression.includes('function actDom')){
-    const args=JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1));
     if(args.action==='form-fill'){filled++;value=args.changes[0].value;output={verified:true,matched:1,total:1};}
-    if(args.action==='form-submit'){submitted++;output={attempted:true};}
+    if(args.action==='form-submit'){
+     submitted++;
+     if(lostSubmissionReply)throw Error('The browser connection closed during submission.');
+     output={attempted:true};
+    }
    }
-   if(expression.includes('invalid:'))output={url:formUrl.replace('viewform','formResponse'),text:'Your response has been recorded.',invalid:false};
+   if(expression.includes('function readFormReceipt')){
+    output=vm.runInNewContext(expression,{
+     location:new URL(receiptUrl),document:{body:{innerText:receiptText},querySelectorAll:()=>[]},
+    });
+   }
    return {result:{value:output}};
   }}}),
  });
@@ -73,6 +86,33 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),http
  observation=await form.inspect();
  assert.equal((await form.formAutoFill({token:observation.token})).matched,0);
  assert.equal(filled,2);
+ async function submitWithApproval(){
+  const {token}=await form.inspect();
+  const offer=await form.formSubmit({token});
+  assert.equal(offer.status,409);
+  return form.formSubmit({token,approved:true,approvalToken:offer.body.approvalToken});
+ }
+ receiptUrl=formUrl;
+ receiptText='This is a required question';
+ assert.equal((await submitWithApproval()).needsAnswers,true,'visible validation permits a retry after correction');
+ receiptUrl=responseUrl;
+ receiptText='Question: what does “your response has been recorded” mean?';
+ assert.equal((await submitWithApproval()).verified,false,'question text on the response path is not a receipt');
+ observation=await form.inspect();
+ await assert.rejects(()=>form.formSubmit({token:observation.token}),/already attempted/);
+ const reopenedForm=await form.open({url:formUrl+'?other=1'});
+ assert.equal((await form.open({url:formUrl+'?other=1',approved:true,approvalToken:reopenedForm.body.approvalToken})).body.verified,true);
+ observation=await form.inspect();
+ await assert.rejects(()=>form.formSubmit({token:observation.token}),/already attempted/);
+ assert.equal(submitted,3,'reinspection and reopening do not repeat an unverified submission');
+ form.close();
+ const resumeForm=await form.open({url:formUrl});
+ await form.open({url:formUrl,approved:true,approvalToken:resumeForm.body.approvalToken});
+ lostSubmissionReply=true;
+ assert.equal((await submitWithApproval()).verified,false);
+ observation=await form.inspect();
+ await assert.rejects(()=>form.formSubmit({token:observation.token}),/already attempted/);
+ assert.equal(submitted,4,'loss of the browser reply does not cause a second click');
  form.close();
  if(!binaries().some(p=>fs.existsSync(p))){console.log('SKIP managed browser native fixture: Edge/Chrome is unavailable');assert.report();return;}
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'jarvis-managed-'));

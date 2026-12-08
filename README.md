@@ -31,6 +31,8 @@ Voice & chat · English / తెలుగు / ಕನ್ನಡ + limited Hindi/H
 
 Recent additions — [current availability](#implemented-features-and-current-availability) · [immersive mode](#immersive-mode) · [notes and captures](#notes-and-capture-inbox) · [workspace checkpoints](#workspace-checkpoints) · [media and podcasts](#media-player) · [reviewed workflows](#reviewed-workflow-additions) · [account setup](#google-and-microsoft-account-setup) · [Marks preview](#marks-specialist-workspaces-developer-preview) · [background tasks, emergency stop and MCP](#background-tasks-and-mcp).
 
+[Google Forms walkthrough](#fill-an-existing-google-forms-tab) · [Trained intent model setup](#local-trained-intent-models) · [Datasets and training commands](#public-dataset-training) · [Learning and browser benchmarks](#learning-and-workflow-benchmarks)
+
 ---
 
 ## 1. What is JARVIS?
@@ -38,7 +40,7 @@ Recent additions — [current availability](#implemented-features-and-current-av
 JARVIS is a **voice and text AI assistant that runs on your own Windows laptop**, inspired by Tony Stark's J.A.R.V.I.S. It is a small Node.js server plus a web page you open in Chrome or Edge.
 
 - A **fast rule engine** understands clear commands instantly ("open chrome", "set a timer for 10 minutes") — no AI needed, works offline.
-- Anything casual, misspelled or open-ended goes to an **AI brain**: a local model through **[Ollama](https://ollama.com)**, or a cloud model with **your own API key** (OpenAI, Claude, Gemini, Groq, …). Local inference keeps that model request on your machine; enabled web, voice and connected services have separate network behavior.
+- When command rules are unsure, the **understanding layer** can use installed local intent models and semantic hints, then ask for details or show a reviewed action. Conversational requests can go to **[Ollama](https://ollama.com)** or a cloud model with your own API key. Web, voice and connected services have separate settings. [How JARVIS routes requests](#semantic-routing-and-feedback--intent-routingjs-adaptive-nlu-pagejs)
 - It can **act on your computer**: open any installed app, control volume/brightness/Wi-Fi/windows, read your screen, open and read files anywhere on the laptop (it asks before changing anything outside ~/jarvis), run code, start your dev servers, and hand tasks to coding AIs like Copilot or Claude Code.
 - It **understands what you mean**, not just exact commands: misheard speech is repaired ("front and" → frontend), "there" / "that folder" / "open it" / "the second one" refer to what you just saw, and a name you half-remember gets **"Did you mean…?"** with the closest real folders.
 - **JARVIS Code** — its own coding chat: describe an app, pick a folder, and JARVIS's AI **writes the files itself** (no copy-pasting).
@@ -83,7 +85,8 @@ JARVIS runs as one instance at [localhost:3002](http://localhost:3002). Features
 |---|---|
 | Find and open notes | “Pull up my physics notes”, then “use the second one” |
 | Revision workflow | Ask for a revision sheet and review reminder. Use the takeover button to pause and edit the sheet. |
-| Existing browser tabs | Select your Google Form using the local browser extension, then ask JARVIS to fill it. |
+| Existing browser tabs | Select your Google Form with the Chrome/Edge extension. Ask JARVIS to fill it, check the read-back, then use **Review submission** on the final page. [Setup](#fill-an-existing-google-forms-tab) |
+| Local trained intent models | Install MASSIVE and SLURP weights for weather and volume suggestions when the rules are unsure. [Setup](#local-trained-intent-models) |
 | Windows screen reading | Name the window to inspect or read. Results depend on the controls exposed by the app. |
 | Room watch | Say “watch my room” and grant camera access. Say “stop watching the room” to release it. |
 | Expressive voice | Enable experimental Emotion Mode under **Settings → Voice**. |
@@ -184,6 +187,8 @@ available runtime information.
 | Feature | Additional setup |
 |---|---|
 | Local voice-note or lecture transcription | Run `install-whisper.ps1` or configure `JARVIS_WHISPER_DIR`. |
+| Trained intent suggestions | Python with NumPy and scikit-learn, plus exported MASSIVE or SLURP weights. [Setup](#local-trained-intent-models) |
+| Existing Google Forms tab | Chrome or Edge with the unpacked `browser-extension` and an installed local Ollama model for drafting. |
 | Scanned PDF search | Windows PDF rendering and OCR; select and index the PDF in Notes. |
 | App and website controls | An accessible Windows application or browser window and approval for each action. |
 | Podcast feeds and regional headlines | Internet access and **Online tools** enabled. |
@@ -249,6 +254,7 @@ in the installed list does not mean it is currently loaded or ready for every to
 | `OLLAMA_URL` | Base URL for the Ollama server | `http://127.0.0.1:11434` |
 | `JARVIS_MODEL` | Default model ID | `qwen3.5:4b` |
 | `JARVIS_WHISPER_DIR` | Directory containing the offline Whisper executable and model | Searches `.whisper` next to JARVIS and in `~/jarvis` |
+| `JARVIS_NLU_PYTHON` | Python executable for the local trained-intent worker | `python` on PATH |
 | `JARVIS_FFMPEG_PATH` | Existing FFmpeg executable for extracting WAV audio from local media | `ffmpeg` on PATH; extraction unavailable if missing |
 | `NTFY_URL` | Base URL for the ntfy publish and subscription endpoints | `https://ntfy.sh` |
 | `NTFY_TOKEN` | Bearer token for an ntfy server that requires authentication | Unset |
@@ -444,9 +450,20 @@ JARVIS binds approval to the inspection, control, action and exact field text. A
 
 A successful fill is verified by reading back the field’s value. A click is reported as accepted by the application; inspect the resulting view to verify its effect. Apps and websites expose different accessibility patterns, so the available controls can differ from their visual appearance.
 
+In the **Marks precision desktop workflow**, a click also needs a unique named control and an exact result label that is currently absent. JARVIS checks for that label after clicking. If the label fails to appear, inspect the window before trying again.
+
 ### Fill an existing Google Forms tab
 
-Load the repository's `browser-extension` folder as an unpacked extension in Chrome or Edge. Open the form you want to fill, click the JARVIS Google Forms extension on that tab, then ask JARVIS to complete the form. Drafting uses an installed local Ollama model. JARVIS reports the values it could fill and verify in the tab. Review them, fill any blanks, and submit the form in the browser.
+1. In Chrome or Edge, open **Extensions**, enable **Developer mode**, choose **Load unpacked**, and select the repository's `browser-extension` folder. After updating extension files, reload the extension from that page and refresh the JARVIS tab.
+2. Open the respondent form and click **JARVIS Google Forms** on that tab. The **ON** badge identifies the selected tab. In JARVIS, say “Complete the Google Form in that tab.” Use “Inspect the Google Form” when you want to read it first.
+3. Review the values in the original tab. An installed local Ollama model drafts factual answers for eligible blanks. JARVIS reads back the fields it filled. Enter personal details, consent answers or uncertain responses yourself. Complete any sign-in or verification in the browser.
+4. On the final section, choose **Review submission** or say “Submit it,” then approve the request. JARVIS checks for a confirmation on that form’s matching Google response page. If the receipt is unavailable, check the tab before trying again.
+
+The selected tab and document are checked before filling or submitting. If you change the selected tab or reload the form, select the current form again and use the latest JARVIS reply.
+
+To use a separate browser profile, enable the **Isolated browser** under **Apps → Background tasks and MCP tools** and paste the respondent link into the form reply. The same fill, review and receipt steps apply. In that profile, an unverified submission blocks a second click on the same form for the rest of the browser session, including after reinspection or reopening with a different query string. A visible missing-answer error lets you correct the field and retry.
+
+The [form workflow benchmark](#learning-and-workflow-benchmarks) uses disposable fixtures for tab selection, field read-back and receipt checks.
 
 ### Optional calendar and Home Assistant
 
@@ -1075,7 +1092,8 @@ environment variables. Enabling one of these does not automatically enable the o
 - **AI and online services.** Local Ollama inference runs on the laptop. A selected cloud model receives the request and any file excerpt, clipboard text or screenshot used for that request. Web research, feeds, streaming, phone notifications, translation and neural voices use their configured online services.
 - **Application actions.** Window inspection runs on demand through Windows accessibility. Password controls are omitted. Click/fill and enabled extended native actions require exact one-time server approvals, and an action consumes its inspection. The separate browser adapter rechecks page content, labels and form values before acting.
 
-To fill a Google Form, say “Complete the Google Form” or “There is a Google Form tab, complete that.” If the form is in your regular browser, paste its respondent link into the reply. JARVIS uses a local AI model to fill factual answers directly in its isolated Google Forms tab. Review the answers in that tab. JARVIS can submit from the final page after a separate approval. Enter personal answers and complete sign-in or page navigation in the isolated browser as needed. JARVIS reports a verified submission only after detecting a confirmation.
+- **Google Forms.** The browser extension connects the respondent tab you select. The isolated browser opens a pasted respondent link in a separate profile. Drafting uses the installed local Ollama model, and submission requires separate approval. [Form setup and review](#fill-an-existing-google-forms-tab)
+- **Trained intent weights.** The local worker reads installed numeric weights and evaluates eligible commands on the laptop. Installing the weights does not enable local feedback history. [Local trained intent models](#local-trained-intent-models)
 - **Connected-service credentials.** Calendar feed URLs and Home Assistant tokens are stored in the server configuration. Settings returns connection status while keeping saved credentials server-side.
 - **Recent local features.** Workspace checkpoints, podcast subscriptions/positions and held-alert recaps use the shared local state. Selected local audio plays from a browser file URL, and PDF OCR uses local Windows rendering and recognition.
 - **Online extras:** the Online tools switch controls its associated tools, not every possible network call. Cloud model selection, browser speech recognition, connected accounts, translation and neural voices have their own settings and consent paths. Translation and neural voices default to enabled and can be switched off.
@@ -1201,13 +1219,14 @@ Everything starts in `handleUser(text, source)` in `script.js`. `source` is `tex
 | 9 | **Fixed agent goals** | `Agent.*Goal` helpers | taught phrases, dev-environment, learn/create-project, design-prompt, guided templates | — |
 | 10 | **Multi-step router** | `Agent.route` → `Agent.handleMulti` | 2+ actions in one sentence → plan, validate, preview, **EXECUTE** | route: *multi-step agent* |
 | 11 | **Classify** | `NLU.normalize` → `resolvePending` → `NLU.classify` | `resolvePending` first turns answers to *JARVIS's own questions* ("Did you mean…?" → yes / 2, a file name, a place, "yes" to a confirmation) into the command they complete; otherwise text → `{ intent, confidence, args, tool }` (matching rules are ranked) | log: `intent: X · conf 0.94` |
-| 12 | **Decide** | `Decider.signals` + `Decider.decide` | picks the route, the reason, the payload, a confidence; may *override* a weak rule match | inspector rows *Decision* / *Signals* |
-| 13 | **Medium-confidence check** | `CONFIRM_INTENT` | a *spoken* command at 0.60–0.85 → "Did you mean …?" (Yes / No) | route: *medium confidence → asked first* |
-| 14 | **Execute** | `executeTool(p)` → `callTool('/tool/…')` | the command runs (confidence ≥ 0.85) | ☰ log `tool` lines · browser Network tab |
-| 15 | **No-rule fallbacks** | `Agent.plan`, `MAPS`, `GUIDE`, `WEB_OPEN`, `doResearch`, `OFFER_ONLINE` | what the decider chose when no command matched | route row |
-| 16 | **AI chat** | `askLLM` → `/api/chat` | streamed answer; may contain one `<<tool {json}>>` call → `/agent/validate` → tier gate → run | model shown in the reply header |
-| 17 | **Deliver** | `deliver` → `renderReply` | persona voice, translation, Markdown, typing effect, speech, chips, **inspector block** | — |
-| 18 | **After** | handlers | `Undo.push`, `Agent.watchSingle` (verify), `ctx.lastIntent`, `ctx.focus` updated | `ctx` in the console |
+| 12 | **Resolve weak matches** | `AdaptiveNLU.route` → `/api/routing/resolve` | eligible requests use installed model hints, embedding matches and the structured router. JARVIS may ask for a detail, preview an action or propose a workflow. | **Understanding, feedback and learning** under Apps |
+| 13 | **Decide** | `Decider.signals` + `Decider.decide` | chooses the route, reason, payload and confidence for requests still being processed | inspector rows *Decision* / *Signals* |
+| 14 | **Medium-confidence check** | `CONFIRM_INTENT` | a *spoken* command at 0.60–0.85 → "Did you mean …?" (Yes / No) | route: *medium confidence → asked first* |
+| 15 | **Execute** | `executeTool(p)` → `callTool('/tool/…')` | runs a validated command subject to its permission tier and any required review | ☰ log `tool` lines · browser Network tab |
+| 16 | **No-rule fallbacks** | `Agent.plan`, `MAPS`, `GUIDE`, `WEB_OPEN`, `doResearch`, `OFFER_ONLINE` | what the decider chose when no command matched | route row |
+| 17 | **AI chat** | `askLLM` → `/api/chat` | streamed answer; may contain one `<<tool {json}>>` call → `/agent/validate` → tier gate → run | model shown in the reply header |
+| 18 | **Deliver** | `deliver` → `renderReply` | persona voice, translation, Markdown, typing effect, speech, chips, **inspector block** | — |
+| 19 | **After** | handlers | `Undo.push`, `Agent.watchSingle` (verify), `ctx.lastIntent`, `ctx.focus` updated | `ctx` in the console |
 
 A few properties worth knowing when debugging:
 - **Order is meaning.** Skills run before routines, before the multi-step router, before the classifier. A phrase that "does the wrong thing" is often being taken by an earlier stage — check the inspector's *Route* row first.
@@ -1219,6 +1238,7 @@ A few properties worth knowing when debugging:
 #### Speech input — `voice.js`, `script.js`, `wakeword.js`
 - **What it does:** turns your voice into one clean sentence.
 - **Flow:** choose **Web Speech API** or **Whisper · local** under Settings → Voice. Web Speech API uses browser `SpeechRecognition` (English / Telugu / Kannada, continuous, interim results, 3 alternatives) and falls back to Whisper when offline if the installed model supports the selected language. Whisper records locally and submits a phrase after a pause. The current `base.en` model supports English only. `finishDictation` → `handleUser(text, 'voice')`.
+- **Recovery:** if the browser speech service fails, local Whisper can listen for a repeated request when the installed model supports the selected language. If Whisper fails during dictation or cannot finish, JARVIS asks you to repeat or type the request and discards the partial command.
 - **Wake word:** on Windows, `wakeword.js` runs the offline `System.Speech` recogniser in the foreground and in other apps; a hit starts dictation with `source: 'wake'`. Turning it on is remembered across page reloads; the browser recogniser remains a foreground fallback on platforms without Windows speech.
 - **Privacy note:** Chrome/Edge normally send dictation audio to their speech service. When the browser reports offline, JARVIS uses its installed local Whisper model; if the connection drops mid-dictation, it switches after the browser speech service returns a network error. Lecture mode uses Whisper when **Offline lecture transcription** is enabled; otherwise it uses browser speech recognition and needs the internet.
 - **Debug:** *Settings → Test my mic* (14 words, raw vs repaired, scored); the live transcript line above the box; the ☰ log line `heard "…" → understood "…"`.
@@ -1253,7 +1273,7 @@ For a new goal that needs several tools, JARVIS can propose a workflow for revie
 Open **Apps → Background tasks and MCP tools → Understanding, feedback and learning**. Semantic routing is enabled by default; **local learning history is off by default**. The switches are separate: semantic routing can work without recording command history.
 
 - **Local semantic hints:** `intent-exemplars.json` contains 393 public phrases extracted from the coverage suite, spanning 187 labels (186 rule intents plus the special `NEGATED` label). A cached `nomic-embed-text` index ranks intents for weak rule matches. It nominates an intent, never a target, old arguments or an action permission. The embedding endpoint must be loopback Ollama. Install the model explicitly with `ollama pull nomic-embed-text`; JARVIS never downloads it automatically. Both phrases and queries use the model's [`classification: ` task prefix](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5). Cold builds take time; unavailable embeddings leave the validated structured router available.
-- **Structured single-command router:** the configured chat model receives the request and all 81 current internal tool schemas. It must return a tool with arguments, a missing-information question or chat. Unknown tools, extra fields and invented argument values are rejected; the existing registry validates the step. Every inferred action gets an exact tool/arguments readback, including safe tools and low-confidence proposals. Approval lasts two minutes, is single-use, is invalidated by emergency stop/resume, and triggers `/api/agent/validate` again before the existing agent executes it. Original tool permissions and confirmations still apply. Missing-detail replies retain the pending request for up to ten minutes; clear new commands replace it.
+- **Structured single-command router:** the configured chat model receives the request, the internal tool schemas and any eligible intent hints. It returns a proposed tool call, a clarification, a plan request or a chat decision. The registry checks tool names and arguments against the request. Each inferred action receives an exact tool and argument preview. Approval is single-use, expires after two minutes and is invalidated by emergency stop. The agent revalidates the approved step through `/api/agent/validate` and applies the tool's permission tier. Pending clarifications expire after ten minutes.
 - **Optional feedback history:** opting in records bounded command text, intent, confidence, route, categorical outcome and boolean decision signals locally. Recognized secrets are redacted; redaction is not a comprehensive secret or PII detector. Screenshots, tool arguments and outputs are excluded. Events expire after 30 days and are capped at 2 MiB / 2,500 rows. Correction, approval, decline, execution outcome, successful undo and conservative possible-rephrase signals are linked to turns. Undo and rephrase count as weak signals only within 30 seconds; a rephrase is not a confirmed error.
 - **Confirmed semantic examples:** reviewed safe-tier interpretations and safe, explicitly confirmed TEACH mappings may add phrase/intent examples. Risky or server-approval tools cannot become semantic exemplars. Future requests still supply fresh arguments and require the inferred-action readback. Explicit correction removes the matching personal example. Up to 500 confirmed examples remain until **Clear**; switching history off stops new capture but retains saved data. Clear deletes this learning store and disables capture; chat history and older exact-match TEACH aliases have separate storage and controls.
 - **Feedback affects review:** per-intent thresholds rise with explicit corrections and weak signals. After eight reviewed labels, a smoothed approval/correction estimate can lower confidence; it never raises it. Sparse data is labelled insufficient. `needsReview` and decision confidence at or below 0.75 ask first, including safe tools. These estimates are not proven calibrated accuracy, and decision weights do not tune themselves automatically.
@@ -1261,7 +1281,23 @@ Open **Apps → Background tasks and MCP tools → Understanding, feedback and l
 
 The fixed files under the JARVIS home are `.intent-learning.json` (settings and confirmed examples), `.intent-events.jsonl` (events), `.intent-vectors.json` (embedding cache) and `.intent-weekly.json` (review report). The nine `/api/routing/*` endpoints require the local same-origin page and are not exposed as phone tools. **Build semantic index** creates/rebuilds the cache; its status is refreshed when the panel opens.
 
-Run `node scripts/evaluate-intents.js` for a per-intent report at `tests/intent-evaluation.json`. The public paraphrase check is **197/205 correct, eight deferred, zero confident-wrong**, excluding 61 exact overlaps with the embedding examples. The fixed routing regressions passed **16/16**. The existing rules were developed using these tests: this is a regression measurement, not an independent benchmark. Suggested thresholds are review data, not automatically applied calibration. Focused coverage: `intent-routing.test.js`, `adaptive-nlu-page.test.js`, `adaptive-routing-browser.test.js` and `intent-evaluation.test.js`.
+See [Learning and workflow benchmarks](#learning-and-workflow-benchmarks) for the paraphrase and fixed routing checks.
+
+#### Local trained intent models
+
+The existing rules handle clear commands. If they defer, the router can ask a trained classifier for an intent suggestion. The training datasets contain examples used to fit the model. During a request, JARVIS runs the resulting model weights.
+
+- **MASSIVE** supplies suggestions for supported weather and relative-volume intents from English, Hindi, Telugu and Kannada text. **SLURP** supplies a second prediction on English requests. The router checks for disagreements and skips learned inference for clear commands, recognized secrets, help questions and denials.
+- Try “Should I pack an umbrella in Bengaluru today?” for a weather suggestion. “Nudge the sound a bit higher” can produce a volume-up preview when the wording supplies the scope and direction. Review the preview before the action runs.
+- The worker loads numeric `.npz` weights from `~/jarvis/.trained-nlu/` and communicates over process pipes. It starts on demand, and the existing router handles requests if the worker is unavailable. Check its status under **Apps → Background tasks and MCP tools → Understanding, feedback and learning**.
+
+To export the live intent weights from your own trusted training output, run this from the repository, substituting your checkpoint directory. The Python environment needs NumPy, scikit-learn and joblib for the export. Then restart JARVIS with its launchers.
+
+```powershell
+python scripts/trained-nlu-worker.py (Join-Path $env:USERPROFILE 'jarvis\.trained-nlu') --install-from 'D:\jarvis-training\models'
+```
+
+Set `JARVIS_NLU_PYTHON` before startup if the worker needs a different Python executable. The training scripts and other checkpoints are documented under [Public dataset training](#public-dataset-training).
 
 #### Context engine — `script.js` (`ctx`, `setFocus`, `scopeFrom`, `resolveProject`)
 - **What it does:** makes "there", "it", "the second one", "the same project" mean something.
@@ -1568,12 +1604,14 @@ When **Settings → Show how I understood you** is on (or you ask "how did you u
 | `regional-news.js` | Supported city/language feeds, headline sources, publication times and short-lived caching |
 | `pdf-ocr-index.js`, `pdf-ocr-page.ps1` | Bounded PDF indexing jobs, Windows page rendering, OCR search and page citations |
 | `desktop-control.js`, `desktop-automation.js`, `desktop-automation.ps1` | Apps UI and commands, one-time approvals, temporary window/control references, Windows accessibility inspection and actions |
+| `intent-routing.js`, `adaptive-nlu-page.js`, `trained-nlu.js` | Reviewable routing for weak commands, local model hints, embedding lookup, feedback and review previews |
+| `scripts/trained-nlu-worker.py`, `scripts/download-public-training.py`, `scripts/train-public-*.py` | Intent weight export and inference worker, public training inputs, offline CPU training and evaluation |
 | `screen-perception.js`, `agent-context.js` | Accessibility-first text reading, retained failure checks and bounded task summaries |
 | `agent-jobs.js`, `agent-background-tools.js`, `agent-runtime-page.js` | Durable supported background jobs, cancellation, results and task/MCP UI |
 | `mcp-client.js` | Opt-in local MCP Streamable HTTP connections and exact one-time approvals for external calls |
 | `understanding.js` | Typed entities, conservative exclusions, constrained Hindi/Hinglish commands and expiring safe dialogue state |
 | `task-control.js`, `owned-processes.js`, `emergency-hotkey.js`, `emergency-hotkey.ps1` | Server stop latch, revocation/cancellation, owned-child termination and opt-in global emergency shortcut |
-| `managed-browser.js`, `managed-browser-page.js` | Separate browser profile, bounded DOM observations, page-staleness checks, approved actions and handoff UI |
+| `managed-browser.js`, `managed-browser-page.js`, `browser-extension/`, `form-answers.js` | Isolated browser and selected-tab connection, document checks, local form drafting, reviewed submission and receipt verification |
 | `account-connections.js`, `account-page.js`, `secret-vault.js` | Main Google/Microsoft PKCE reads, reviewed setup, Windows-user DPAPI storage and model-key migration |
 | `office-exports.js`, `content-workflows.js`, `media-workflows.js`, `workbench-page.js` | Editable Office downloads, quoted source facts, raster/audio processing and Apps workflow forms |
 | `reviewed-execution.js`, `privacy-filter.js` | Approved standalone Node/Python execution and recognizable-secret checks before cloud chat/embeddings |
@@ -1618,7 +1656,49 @@ Opt-in checks on the real laptop — sets volume and brightness and opens/closes
 npm run test:live
 ```
 
-The source/isolated-runtime inventory checked on **2026-11-20** contains **143 automated suites**, plus the opt-in live suite, **359 distinct mounted API routes**, **186 rule intents**, **81 registered agent tools**, and **23 Marks profiles**. These are snapshot counts: concurrent development can change them during a run. External MCP tools are separate from the internal registry; Marks profile names are not additional NLU intents. The earlier 139-suite pass belongs to an older changing-tree revision; it does not certify these additions. Current test evidence and remaining live prerequisites are tracked in [IMPLEMENTATION-PROGRESS.md](docs/IMPLEMENTATION-PROGRESS.md).
+The runner discovers `tests/*.test.js` and excludes the separate opt-in `live.test.js`. The current tree contains 147 automated suites. See the [capability audit](docs/CAPABILITY-AUDIT.md) and [implementation progress](docs/IMPLEMENTATION-PROGRESS.md) for test evidence and live prerequisites.
+
+### Learning and workflow benchmarks
+
+| Run from the repository root | What it measures |
+|---|---|
+| `node scripts/evaluate-intents.js` | Writes `tests/intent-evaluation.json` with per-intent routing results. The development paraphrase set scored **197/205 correct**, with eight deferred and zero confident wrong predictions after excluding 61 exact exemplar matches. The fixed regression suite passed **26/26**. |
+| `npm run --silent learn` | Runs the offline supervised, clustering, next-outcome and reinforcement-learning experiments. The supervised comparison scored **222/230** for rules with zero wrong action predictions, and **113/230** for the guarded learned candidate with 57 wrong action predictions. Workflow fixtures directly represent 35 of 115 inventory entries. |
+| `node scripts/form-learning.js` | Exercises form intent classification, slot-like control roles and simulated action choices. The guarded classifier scored **9/9** on the small fixture, the masked-role model recovered **14/17** controls, and the simulated policy completed five held-out scenarios with the specified review and receipt behavior. |
+| `node tests/adaptive-routing-browser.test.js` | Uses an isolated JARVIS home and disposable browser fixtures to exercise chat routing, form controls and review. The targeted run passed **67/67** assertions. |
+| `node tests/browser-extension.test.js` | Checks selection across two tabs with the same URL, stale document rejection, writes to the intended tab, and receipt handling in a simulated extension. |
+| `node tests/managed-browser.test.js` | Checks local DOM read-back and the managed browser’s review and receipt handling. The targeted run passed **64/64** assertions, including false receipt text, visible validation errors and lost submission replies. |
+
+`npm run --silent learn -- path/to/local-examples.json` accepts explicit `corrections` with `intent` and `text` and `sessions` with `[intent, outcome]` events. `node scripts/form-learning.js path/to/form-corrections.json` accepts a JSON array of `[intent, phrase]` corrections. Both commands run offline and print JSON. A verified outcome requires observed evidence.
+
+The form benchmark uses disposable fixtures and simulated Google responses. A live check of a real Google Forms submission receipt remains open. For broader agent evaluation, see the [capability audit](docs/CAPABILITY-AUDIT.md#google-forms-workflow-reliability).
+
+### Public dataset training
+
+These CPU experiments produce model checkpoints and per-track JSON metrics outside the repository. Export the intent weights separately to use them in a running JARVIS instance. [Live intent setup](#local-trained-intent-models)
+
+| Dataset | Trainer and track | Measured result and use |
+|---|---|---|
+| MASSIVE | Text · `massive` | **81.3–83.9%** intent accuracy and **53.9–63.5%** exact-span slot F1 across English, Hindi, Telugu and Kannada. Exported intent weights support local weather and relative-volume suggestions. |
+| SLURP | Text · `slurp` | **80.8%** intent accuracy and **69.3%** exact-span entity F1 on English transcripts. Exported intent weights contribute a second English suggestion. |
+| Speech Commands | Audio · `speech-commands` | **56.8%** across 35 spoken words on the speaker-separated test list. The offline experiment covers short words. A JARVIS wake-word model would require recordings of the actual wake phrase. |
+| LibriSpeech | Audio · `librispeech` | A Whisper Tiny English adaptation scored **5.9%** word error before and after training on the same 48 held-out clips. This checkpoint is for offline speech evaluation. |
+| MINDS-14 | Audio · `minds14`; text · `minds14-asr` | The multilingual audio classifier scored **10.9%**. Whisper transcription followed by the English banking classifier scored **94/96** on its held-out English clips. Both are offline experiments. |
+| Audio2Tool | Text · `audio2tool`, `audio2tool-spoken` | The direct and parametric transcript model selected the right tool on **77.5%** of held-out queries. The audio-augmented model matched the complete call on **14/48** held-out spoken prompts. The experiment evaluates the dataset’s tool schemas offline. |
+| PersonaChat | Text · `personachat` | The dialogue model reached **37.3** validation perplexity after training on 28,000 turns. This measures token prediction on the dataset’s validation conversations. |
+
+The downloader retrieves several gigabytes. Use an external training folder with sufficient space and a Python environment for the tracks you plan to run. The downloader uses `requests`, and the trainers use NumPy, scikit-learn and joblib. Text training uses `regex`, audio feature extraction uses SciPy and SoundFile, and the Parquet tracks use PyArrow. Whisper and dialogue training also use PyTorch, with Transformers for Whisper and Tokenizers for PersonaChat.
+
+```powershell
+$trainingRoot = 'D:\jarvis-training'
+python scripts/download-public-training.py (Join-Path $trainingRoot 'data')
+python scripts/train-public-text.py massive (Join-Path $trainingRoot 'data') (Join-Path $trainingRoot 'models')
+python scripts/train-public-text.py slurp (Join-Path $trainingRoot 'data') (Join-Path $trainingRoot 'models')
+```
+
+For other tracks, substitute the track name and use `scripts/train-public-audio.py` for the rows marked Audio. The spoken Audio2Tool track fetches its selected audio samples on its first run. The trainers use public data and leave the running JARVIS instance alone.
+
+### Automated test details
 
 Windows CI runs `npm ci` and `npm test` on Node 22 and 24 with `JARVIS_REQUIRE_ALL` unset. To require every suite locally, use the shell-appropriate form below.
 
@@ -1829,6 +1909,24 @@ tools**. Native extensions, the separate browser, reviewed scripts and account
 connections each need their own setup/approval. Seeing their form is not proof
 that the corresponding permission is enabled.
 
+**JARVIS asks for a form link even though your form is open.** At
+`http://localhost:3002`, refresh the JARVIS page after loading or reloading the
+extension. Open the respondent form and click **JARVIS Google Forms** on that
+tab. Look for the **ON** badge, then ask again. The link input opens the form
+in the isolated browser. [Form setup](#fill-an-existing-google-forms-tab)
+
+**The form submission could not be verified.** Check the form tab for Google’s
+receipt or a visible missing-answer error. Correct missing answers before asking
+to submit again. The isolated browser blocks a second click in the same session
+while the previous result is unknown. [Form workflow benchmark](#learning-and-workflow-benchmarks)
+
+**Trained intent models show “installed” or “temporarily unavailable.”** The
+worker starts when a weak command reaches it. If it remains unavailable, check
+that `~/jarvis/.trained-nlu/` contains the exported `.npz` files and that the
+configured Python can import NumPy and scikit-learn. Restart with the JARVIS
+launchers after changing the Python executable or installing new weights.
+[Trained intent setup](#local-trained-intent-models)
+
 **Audio conversion says FFmpeg is missing.** Whisper handles transcription, not
 container/audio extraction. Install FFmpeg yourself and put it on PATH or set
 `JARVIS_FFMPEG_PATH` before restarting JARVIS. Image workflows do not need FFmpeg.
@@ -1916,6 +2014,7 @@ backups and unrelated service credentials have separate storage and recovery rul
 - Screen OCR is English only.
 - App and website actions depend on accessible control patterns exposed by each application. Each click or fill needs approval and a recent inspection. Click acceptance is followed by inspection to check its effect.
 - Extended UIA actions require their explicit switch. The managed browser supports reviewed click, fill, select, focus and scrolling; general keyboard shortcuts, drag/drop, upload dialogs and cross-frame task execution remain incomplete.
+- The installed classifiers can suggest weather and relative-volume intents. The public training results cover dataset tasks, and computer-use reliability is covered separately by the browser and desktop workflow tests. [Benchmarks](#learning-and-workflow-benchmarks)
 - Hindi/Hinglish support is a constrained command layer, not feature parity with English or a new fully supported microphone language. Generated language smoke tests are not a held-out voice/accent benchmark.
 - Main account connections are read-only and bounded; provider writes, sending and exhaustive mailbox/drive search are not implemented. Marks uses its separate preview connection and session tokens.
 - Reviewed Node/Python execution runs as the Windows user. Approved working folders, a timeout and separate browser profiles do not provide VM isolation or guarantee containment of arbitrary script side effects.

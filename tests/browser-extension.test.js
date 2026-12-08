@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readFormReceipt } = require('../browser-extension/form-dom');
 
 async function main() {
   const source = fs.readFileSync(path.join(__dirname, '../browser-extension/worker.js'), 'utf8');
@@ -46,7 +47,7 @@ async function main() {
       return [{result:verify(...args)}];
     }},
   };
-  const startWorker = () => vm.runInNewContext(source, {chrome, URL, crypto, importScripts(){}, observeDom(){}, actDom(){}});
+  const startWorker = () => vm.runInNewContext(source, {chrome, URL, crypto, importScripts(){}, observeDom(){}, actDom(){}, readFormReceipt});
   startWorker();
   const sender = {origin:'http://localhost:3002',frameId:0};
   const request = async body => {
